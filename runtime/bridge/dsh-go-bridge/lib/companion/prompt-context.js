@@ -7,8 +7,7 @@ import { createCompanionUsage } from './usage.js';
 
 export const FULL_PRESET = 'dsh-go-companion-full';
 const MAX_SESSIONS = 128, MAX_PENDING = 32, RECENT_MS = 30 * 60 * 1000;
-// 'screen': her own line while watching the screen, advertised as screenEvents.
-const kinds = new Set(['pet', 'feed', 'task-finished', 'renamed', 'screen']);
+const kinds = new Set(['pet', 'feed', 'task-finished', 'renamed']);
 const controls = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 const record = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const fields = (v, required, optional = []) => record(v)
@@ -83,6 +82,14 @@ export function cleanPhoneSession(session) {
     if (!phoneConfigEvents.has(session.eventAt(seq)?.type)) return false;
   }
   return true;
+}
+
+export function validatePhoneBinding(value) {
+  if (!fields(value, ['sessionId', 'archiveId', 'controlRevision', 'historyAfterSeq']) ||
+    !contextId(value.sessionId) || !contextId(value.archiveId) ||
+    !sequence(value.controlRevision) || !sequence(value.historyAfterSeq)) throw invalid();
+  return { sessionId: value.sessionId, archiveId: value.archiveId,
+    controlRevision: value.controlRevision, historyAfterSeq: value.historyAfterSeq };
 }
 
 // The person's persona and names, at whatever length they wrote them.
@@ -218,7 +225,7 @@ export function createCompanionPromptContext({ now = Date.now, instanceId = rand
   }
   const describe = value => ({ v: 1, supported: true, instanceId, sessionId: value.agent.id,
     profileRevision: value.revision, persistence: 'connection', requestBinding: 'rpcId',
-    maxEvents: 8, screenEvents: true,
+    maxEvents: 8,
     memoryMode: value.phone ? 'phone' : value.memoryDisabled ? 'automatic' : 'query', memoryEpoch: value.memoryEpoch,
     ...(phoneSupported(value.agent) ? { phoneMemory: true, phoneMemoryVersion: 3, selectedPage: true } : {}),
     ...(usageSupported(value.agent) ? { chatUsage: true } : {}) });
@@ -236,6 +243,9 @@ export function createCompanionPromptContext({ now = Date.now, instanceId = rand
       throw new CompanionError(409, 'memory-mode-conflict', 'Automatic recall requires a separate clean companion session');
     }
     if (current.phone && current.phone.archiveId !== phone.archiveId) throw stalePhone();
+    // A room that cannot take ownership must not advance the generation and
+    // retire the rooms that hold it.
+    if (!current.phone && !cleanPhoneSession(current.session)) throw stalePhone();
     const known = phoneArchives.get(phone.archiveId);
     if (known && (phone.controlRevision < known.controlRevision || phone.historyAfterSeq < known.historyAfterSeq ||
       phone.controlRevision === known.controlRevision && phone.historyAfterSeq !== known.historyAfterSeq)) throw stalePhone();
@@ -254,7 +264,6 @@ export function createCompanionPromptContext({ now = Date.now, instanceId = rand
     if (current.phoneStale || current.phone && (current.phone.archiveId !== phone.archiveId ||
       current.phone.controlRevision !== phone.controlRevision || current.phone.historyAfterSeq !== phone.historyAfterSeq)) throw stalePhone();
     if (!current.phone) {
-      if (!cleanPhoneSession(current.session)) throw stalePhone();
       current.phone = { archiveId: phone.archiveId, controlRevision: phone.controlRevision, historyAfterSeq: phone.historyAfterSeq };
       current.phoneAbort = new AbortController();
       // Fences old queries that were awaiting storage before phone ownership.
@@ -265,6 +274,16 @@ export function createCompanionPromptContext({ now = Date.now, instanceId = rand
     info(agent) { at(); return describe(open(agent)); },
     profile(agent) { return lookup(agent)?.profile; },
     captureMemory: capture,
+    // A newly opened room can speak before its first user request. Establish
+    // only phone ownership; no profile, pending lease, receipt or usage entry.
+    bindPhone(agent, input) {
+      const value = validatePhoneBinding(input);
+      at();
+      if (value.sessionId !== agent.id) throw changed();
+      const current = open(agent);
+      preparePhone(current, value);
+      return { sessionId: agent.id, ...current.phone };
+    },
     // Called synchronously inside recall's serial bind, before publishing a
     // marker/ready. Even a later failed bind cannot restore an old query result.
     disableMemory(agent) {
