@@ -43,6 +43,7 @@ import 'dnd_mode_page.dart';
 import 'ios_pet_pip_section.dart';
 import 'ios_phone_link_section.dart';
 import 'phone_disclosure_sheet.dart';
+import 'phone_operator_model_picker.dart';
 import 'phone_background_guide.dart';
 import 'phone_unlock_page.dart';
 import 'phone_self_check_panel.dart';
@@ -98,6 +99,7 @@ class _PhoneControlScreenState extends ConsumerState<PhoneControlScreen> {
   bool _a11yAttemptFailed = false;
   bool _testing = false;
   bool _ocrSaving = false;
+  bool _dismissSaving = false;
   bool _interruptionBusy = false;
   bool _backgroundGuideShown = false;
   int _resumeRead = 0;
@@ -143,6 +145,25 @@ class _PhoneControlScreenState extends ConsumerState<PhoneControlScreen> {
     if (!mounted) return;
     setState(() => _ocrSaving = false);
     _toast(ok ? context.l10n.commonSaved : context.l10n.phoneActionFailedLater);
+  }
+
+  Future<void> _setAutoDismiss(bool enabled) async {
+    if (_dismissSaving) return;
+    setState(() => _dismissSaving = true);
+    final ok = await ref.read(phoneProvider.notifier).setAutoDismissEnabled(enabled);
+    if (!mounted) return;
+    setState(() => _dismissSaving = false);
+    if (!ok) _toast(context.l10n.phoneActionFailedLater);
+  }
+
+  Future<void> _retryAutoDismiss() async {
+    if (_dismissSaving) return;
+    setState(() => _dismissSaving = true);
+    try {
+      await _phone.refreshPolicies();
+    } finally {
+      if (mounted) setState(() => _dismissSaving = false);
+    }
   }
 
   void _toast(String text) {
@@ -322,6 +343,7 @@ class _PhoneControlScreenState extends ConsumerState<PhoneControlScreen> {
     if (ref.watch(operatingSystemProvider) == 'ios') return _buildIOS();
     final l10n = context.l10n;
     final state = ref.watch(phoneProvider);
+    final dismiss = state.policies?.autoDismissEnabled;
     final blocker = ref.watch(phoneBlockerProvider);
     final runtime = ref.watch(localRuntimeProvider.select((s) => s.status));
     final status = state.status;
@@ -388,6 +410,8 @@ class _PhoneControlScreenState extends ConsumerState<PhoneControlScreen> {
                 title: l10n.phoneInterruptionTitle,
                 subtitle: status.taskInterruption.state == 'loading'
                     ? l10n.phoneInterruptionLoading
+                    : status.taskInterruption.state == 'corrupt'
+                    ? l10n.phoneInterruptionCorrupt
                     : status.taskInterruption.state == 'error'
                     ? l10n.phoneInterruptionStorageError
                     : l10n.phoneInterruptionHint(status.taskInterruption.count),
@@ -395,7 +419,9 @@ class _PhoneControlScreenState extends ConsumerState<PhoneControlScreen> {
                     ? null
                     : FixButton(
                         key: const ValueKey('phone-task-interruption-action'),
-                        label: status.taskInterruption.canAcknowledge
+                        label: status.taskInterruption.state == 'corrupt'
+                            ? l10n.phoneInterruptionRebuild
+                            : status.taskInterruption.canAcknowledge
                             ? l10n.phoneInterruptionAcknowledge
                             : l10n.phoneInterruptionRetry,
                         onPressed: !ready || _interruptionBusy
@@ -545,12 +571,34 @@ class _PhoneControlScreenState extends ConsumerState<PhoneControlScreen> {
               ],
               ListPageCard(
                 children: [
+                  if (ref.watch(operatingSystemProvider) == 'android') const PhoneOperatorModelPicker(),
                   ListPageRow(
                     key: const ValueKey('phone-self-check-entry'),
                     icon: AppIcons.readScreen,
                     title: l10n.phoneSelfCheckTitle,
                     onTap: () => _push(const PhoneSelfCheckPage()),
                   ),
+                  if (dismiss != null || ref.watch(operatingSystemProvider) == 'android')
+                    MergeSemantics(
+                      child: ListPageRow(
+                        icon: AppIcons.close,
+                        title: l10n.phoneAutoDismissTitle,
+                        subtitle: dismiss == null ? l10n.phoneCheckUnknown : l10n.phoneAutoDismissSummary,
+                        subtitleMaxLines: 3,
+                        trailing: dismiss == null
+                            ? FixButton(
+                                key: const ValueKey('phone-auto-dismiss-retry'),
+                                label: l10n.commonRetry,
+                                onPressed: _dismissSaving ? null : () => unawaited(_retryAutoDismiss()),
+                              )
+                            : Switch(
+                                key: const ValueKey('phone-auto-dismiss-switch'),
+                                value: dismiss,
+                                onChanged: feelToggle(_dismissSaving ? null : (value) => unawaited(_setAutoDismiss(value))),
+                              ),
+                        chevron: false,
+                      ),
+                    ),
                 ],
               ),
               gap,

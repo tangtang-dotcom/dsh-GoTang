@@ -436,7 +436,7 @@ class RuntimeController private constructor(private val app: Context) : DshProce
                 if (resetting || origin != null && !phoneSkillOriginCurrent(origin)) {
                     throw PhoneSkillProblem("unavailable", "Runtime retired.")
                 }
-                val store = PhoneSkillStore(installer.rootfs, File(app.filesDir, "phone-skills"),
+                val store = PhoneSkillStore(phoneSkillRoot(installer.baseDir), File(app.filesDir, "phone-skills"),
                     PhoneSkillValidation::clean,
                     PhoneSkillValidation::redactLegacy)
                 result.complete(work(store))
