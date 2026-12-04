@@ -42,6 +42,18 @@ jobs:
           path: runtime/out
           key: runtime-${{ hashFiles('runtime/build-runtime.sh', 'runtime/lib/**', 'runtime/locks/**', 'runtime/patches/pins.json', 'runtime/bridge/**', 'runtime/direct/**') }}
 
+      # 下载缓存（对齐上游 runtime.yml / release-apk.yml 的写法）：runtime/out 的 key
+      # 只要脚本或锁变一个字就落空，没有这一层就会把几十个 deb/Node/Python 包重新爬一遍，
+      # 而镜像会下架旧版本、launchpad 又常 502。restore-keys 前缀匹配让旧缓存继续复用，
+      # 只补新增或变更的文件；每个文件仍按 sha256 校验，用过期的缓存也不会出错。
+      - name: Restore runtime download cache
+        id: runtime-downloads
+        uses: actions/cache/restore@v4
+        with:
+          path: runtime/.cache
+          key: runtime-downloads-v1-${{ hashFiles('runtime/build-runtime.sh', 'runtime/locks/**') }}
+          restore-keys: runtime-downloads-v1-
+
       - name: Toolchain (JDK 17, Flutter, Android SDK, NDK)
         # An APK build needs no emulator or system image; skipping them saves ~2 GB.
         env:
@@ -53,6 +65,13 @@ jobs:
           set -euo pipefail
           source tooling/env.sh
           bash runtime/build-runtime.sh arm64-v8a
+
+      - name: Save runtime download cache
+        if: always() && steps.runtime-downloads.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: runtime/.cache
+          key: ${{ steps.runtime-downloads.outputs.cache-primary-key }}
 
       - name: APK
         run: |
