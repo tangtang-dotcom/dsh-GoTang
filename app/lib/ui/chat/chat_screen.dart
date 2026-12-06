@@ -2134,9 +2134,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                   LayoutId(
                     id: _Slot.pluginOverlay,
                     child: ClipRect(
-                      child: MediaQuery(
-                        // The layout already reserves the native chrome and keyboard.
-                        data: MediaQuery.of(context).copyWith(padding: EdgeInsets.zero, viewInsets: EdgeInsets.zero),
+                      // The layout already reserves the native chrome and keyboard.
+                      // 独立组件读 MediaQuery: 键盘动画不再整页重建。
+                      child: _NoPageInsets(
                         child: PluginOverlayLayer(sessionId: sessionId),
                       ),
                     ),
@@ -2482,14 +2482,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                                 if (readOnly)
                                   const ReadOnlyBar()
                                 else
-                                  Composer(
+                                  _KeyboardAwareComposer(
+                                    builder: (composerContext) => Composer(
                                     hardwareEnterSends: ref.watch(settingsProvider.select((s) => s.hardwareEnterSends)),
                                     // The send sound plays from _send, once the message has gone.
                                     sendSound: false,
                                     controller: _input,
                                     groupId: _composerGroup,
-                                    // The page's context: Scaffold drops the keyboard inset below.
-                                    maxLines: Composer.linesFor(context),
+                                    // 只在 composer 自己的 context 里读键盘:
+                                    // 输入法动画不会重建整页。
+                                    maxLines: Composer.linesFor(composerContext),
                                     focusNode: _focus,
                                     connected: connected,
                                     running: chat?.running ?? false,
@@ -2527,7 +2529,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                                     onStop: _stop,
                                     hasAttachments: _drafts.isNotEmpty,
                                     leading: AttachButton(onPressed: connected ? _attach : null),
-                                    keyboardInset: MediaQuery.viewInsetsOf(context).bottom,
+                                    keyboardInset: MediaQuery.viewInsetsOf(composerContext).bottom,
                                     footer: _composerOpens(context) && !isChild
                                         ? ComposerModelPill(
                                             selection: sessionId == null ? pendingModel : chat?.model,
@@ -2556,6 +2558,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                                             fraction: contextFraction,
                                             onTap: () => _openUsage(sessionId, chat?.model),
                                           ),
+                                  ),
                                   ),
                               ],
                             ),
@@ -2899,6 +2902,39 @@ class _ChatLayout extends MultiChildLayoutDelegate {
 
   @override
   bool shouldRelayout(_ChatLayout oldDelegate) => oldDelegate.veilHeight != veilHeight;
+}
+
+/// Composer 的键盘量（最大行数、键盘高度）只在这里读。
+///
+/// 输入法每动画一帧都会改 `MediaQuery.viewInsets`；如果让 ChatScreen 的
+/// build 直接读，整页（近千行 build、几十个 watch）会跟着每帧重建，
+/// 键盘收起时就是整屏一顿。把读的动作放在这个小组件里，重建范围只剩
+/// 它自己和 Composer。
+class _KeyboardAwareComposer extends StatelessWidget {
+  const _KeyboardAwareComposer({required this.builder});
+
+  final Widget Function(BuildContext context) builder;
+
+  @override
+  Widget build(BuildContext context) => builder(context);
+}
+
+/// 插件浮层：布局已经预留了原生边距和键盘，这里把两者清零。
+///
+/// 同样单独成一个组件，避免 ChatScreen 因为 `MediaQuery.of` 跟着键盘重建。
+class _NoPageInsets extends StatelessWidget {
+  const _NoPageInsets({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    return MediaQuery(
+      data: media.copyWith(padding: EdgeInsets.zero, viewInsets: EdgeInsets.zero),
+      child: child,
+    );
+  }
 }
 
 /// Applies the 对话字号 setting to chat content only (header and composer

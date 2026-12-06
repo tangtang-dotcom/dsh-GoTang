@@ -19,8 +19,9 @@ import '../dsh_ui/dsh_ui.dart';
 import '../../plugins/native/message_plugin_menu.dart';
 import '../../share/share_entry.dart' show shareReply;
 import '../render/markdown_body.dart';
-import 'message_actions.dart';
 import '../../../fork/chat/tap_to_menu.dart';
+import 'message_actions.dart';
+import 'message_selection.dart';
 import 'stream_row.dart';
 import 'theme_role_tag.dart';
 import 'thinking_pill.dart';
@@ -45,8 +46,8 @@ const _firstTextIn = Duration(milliseconds: 200);
 /// ```
 ///
 /// ⇪ 和菜单里的「分享」打开同一个分享面板。⋯:消息菜单(复制 / 选择文字 / 引用 /
-/// 分享 / 重新回答 / 从这里分叉)。轻点气泡开菜单、长按交给列表 SelectionArea 就地选字,选区上的
-/// 「更多」也打开这个菜单。
+/// 分享 / 重新回答 / 从这里分叉)。轻点气泡开菜单、长按就地选字([MessageSelection]),
+/// 选区上的「更多」也打开这个菜单。
 class AssistantMessage extends StatefulWidget {
   const AssistantMessage({
     super.key,
@@ -152,7 +153,7 @@ class _AssistantMessageState extends State<AssistantMessage> {
   Widget _markdown(String text, bool streaming) {
     final reveal = _reveal = _reveal || (streaming && _startedEmpty && AppMotion.fluid(context));
     if (_body == null || _bodyText != text || _bodyStreaming != streaming || _bodyReveal != reveal) {
-      // Selection comes from the chat list's SelectionArea around the rows.
+      // Selection is the message's own (MessageSelection around the text).
       // repairBareViews: a model that forgets the ```dsh-ui fence still gets
       // its view drawn instead of a wall of JSON.
       _body = MarkdownBody(
@@ -216,15 +217,22 @@ class _AssistantMessageState extends State<AssistantMessage> {
         ],
         // Always wrapped, streaming too: the Markdown subtree keeps its place
         // when the turn ends.
-        // 正文轻点打开消息菜单；长按交给聊天列表统一的 SelectionArea 选字。
+        // 正文轻点打开消息菜单；长按就地选字，选区由这条消息自己管，
+        // 流式增量不会牵动整页的选区重排。
         if (text.isNotEmpty)
-          TapToMenu(
-            onTap: () {
-              if (!streaming) unawaited(_menu(text));
-            },
-            child: _wrapAssistantBody(
-              context,
-              _textAfterThinking ? _FirstTextIn(child: _markdown(text, streaming)) : _markdown(text, streaming),
+          MessageSelection(
+            text: text,
+            onQuote: widget.onQuote,
+            onMore: () => _menu(text),
+            live: streaming,
+            child: TapToMenu(
+              onTap: () {
+                if (!streaming) unawaited(_menu(text));
+              },
+              child: _wrapAssistantBody(
+                context,
+                _textAfterThinking ? _FirstTextIn(child: _markdown(text, streaming)) : _markdown(text, streaming),
+              ),
             ),
           ),
         if (item.interrupted) const _InterruptedMark(),
@@ -260,6 +268,7 @@ class _AssistantMessageState extends State<AssistantMessage> {
       key: const ValueKey('reply'),
       container: true,
       explicitChildNodes: true,
+      onLongPress: streaming || text.isEmpty ? null : () => _menu(text),
       child: reply,
     );
     return _waited ? _HandOff(waiting: false, child: message) : message;

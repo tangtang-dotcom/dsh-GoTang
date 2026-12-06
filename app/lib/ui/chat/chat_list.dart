@@ -615,8 +615,8 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
     if (n.depth != 0) return false;
     if (n is UserScrollNotification && n.direction != ScrollDirection.idle) _openingVersion = null;
     // Dismiss the keyboard only for this list's own drag and a focused text
-    // input in its scope. SelectionArea also takes focus, but losing it clears
-    // the message's selection.
+    // input in its scope. MessageSelection also takes focus, but losing it
+    // clears the message's selection.
     if (n is ScrollUpdateNotification && n.dragDetails != null && FocusScope.of(context).hasFocus) {
       final focus = FocusManager.instance.primaryFocus;
       final focusContext = focus?.context;
@@ -1170,8 +1170,7 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
                   onNotification: _onMetrics,
                   child: NotificationListener<ScrollNotification>(
                     onNotification: _onScroll,
-                    child: SelectionArea(
-                      child: CustomScrollView(
+                    child: CustomScrollView(
                       controller: _scroll,
                       physics: _physics,
                       // Material's stretch indicator moves the painted first
@@ -1213,7 +1212,6 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
                         ),
                         SliverToBoxAdapter(child: SizedBox(height: bottomPad)),
                       ],
-                      ),
                     ),
                   ),
                 ),

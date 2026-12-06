@@ -12,8 +12,9 @@ import '../media/generate_header.dart';
 import '../media/media_format.dart' show mediaParamsLine;
 import '../mention/mention_chip.dart';
 import '../secret_mask.dart';
-import 'message_actions.dart';
 import '../../../fork/chat/tap_to_menu.dart';
+import 'message_actions.dart';
+import 'message_selection.dart';
 import 'quote_chip.dart';
 import 'theme_role_tag.dart';
 
@@ -22,7 +23,7 @@ import 'theme_role_tag.dart';
 /// 禁配:气泡底上只用主文字 / 次级文字;三级文字(4.32)与主色(4.22)
 /// 不过 AA。
 ///
-/// 轻点气泡打开消息菜单;长按交给列表 SelectionArea 就地选字:复制 /
+/// 轻点气泡打开消息菜单;长按就地选字([MessageSelection]):复制 /
 /// 选择文字 / 引用 / 编辑后重发([onEdit])。
 ///
 /// 以引用块开头的消息(引用追问),引文画在气泡顶部([BubbleQuote]),
@@ -135,9 +136,8 @@ class UserBubble extends StatelessWidget {
       );
     }
 
-    // Its own semantics node, carrying the text. 轻点打开消息菜单；长按交给
-    // 聊天列表统一的 SelectionArea 选字（指针事件先于手势竞技场，SelectionArea
-    // 抢不走判定）。
+    // Its own semantics node, carrying the text. 轻点打开消息菜单；长按就地
+    // 选字（MessageSelection 自己管选区）。
     final Decoration bubbleDecoration = themeStyle.pack == null
         ? ShapeDecoration(color: surfaces.userBubble, shape: AppShape.bubble)
         : switch (bubbleVariant) {
@@ -171,6 +171,7 @@ class UserBubble extends StatelessWidget {
     final bubble = Semantics(
       container: true,
       header: true,
+      onLongPress: () => _menu(context),
       child: TapToMenu(
         onTap: () => _menu(context),
         child: DecoratedBox(
@@ -179,7 +180,13 @@ class UserBubble extends StatelessWidget {
             padding: themeStyle.pack == null
                 ? const EdgeInsets.symmetric(horizontal: 16, vertical: 8)
                 : EdgeInsets.symmetric(horizontal: themeStyle.shapes.bubblePadH, vertical: themeStyle.shapes.bubblePadV),
-            child: content,
+            child: MessageSelection(
+              text: _shown,
+              onQuote: onQuote,
+              onEdit: onEdit,
+              onMore: () => _menu(context),
+              child: content,
+            ),
           ),
         ),
       ),

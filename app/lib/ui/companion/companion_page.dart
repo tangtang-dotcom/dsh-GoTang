@@ -67,6 +67,7 @@ import '../../state/workshop_catalog_state.dart' show WorkshopKindFilter, worksh
 import '../../usage/usage_stats.dart';
 import '../../state/artifacts.dart' show sessionArtifactsProvider;
 import '../chat/chat_screen.dart';
+import '../common/steady_keyboard_inset.dart';
 import '../chat/artifact_preview.dart' show PreviewHost;
 import '../chat/dsh_ui/dsh_ui_block.dart' show dshUiReplyChip;
 import '../chat/dsh_ui/dsh_ui_reply.dart' show dshUiStateFor;
@@ -2968,7 +2969,9 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     final navigator = Navigator.of(context);
     await navigator.push(
       MaterialPageRoute<void>(
-        builder: (context) => ChatScreen(back: (label: context.l10n.companionTitle, onTap: navigator.maybePop)),
+        builder: (context) => SteadyKeyboardInset(
+          child: ChatScreen(back: (label: context.l10n.companionTitle, onTap: navigator.maybePop)),
+        ),
       ),
     );
     if (!mounted || ref.read(activeHostProvider) != host) return;
