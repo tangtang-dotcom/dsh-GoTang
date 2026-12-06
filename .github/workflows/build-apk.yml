@@ -60,6 +60,43 @@ jobs:
           INSTALL_EMULATOR: 0
         run: bash tooling/setup-toolchain.sh
 
+      # Maven Central occasionally returns 429 to the shared GitHub runner IP. The
+      # Flutter SDK's own included Gradle build (`packages/flutter_tools/gradle`)
+      # has its own settings file without mirrors, so its Kotlin plugin classpath
+      # still goes through repo.maven.apache.org. Rewrite that file to try the
+      # Aliyun mirrors first; the official repositories stay as fallbacks.
+      - name: Gradle mirrors
+        run: |
+          set -euo pipefail
+          FLUTTER_ROOT="$(dirname "$(dirname "$(command -v flutter)")")"
+          python3 - "$FLUTTER_ROOT/packages/flutter_tools/gradle/settings.gradle.kts" <<'PY'
+          import sys
+          p = sys.argv[1]
+          s = open(p, encoding='utf-8').read()
+          if 'maven.aliyun.com' not in s:
+              mirrors = (
+                  '        maven { url = uri("https://maven.aliyun.com/repository/google") }\n'
+                  '        maven { url = uri("https://maven.aliyun.com/repository/central") }\n'
+                  '        maven { url = uri("https://maven.aliyun.com/repository/gradle-plugin") }\n'
+              )
+              plugin = (
+                  'pluginManagement {\n'
+                  '    repositories {\n'
+                  + mirrors +
+                  '        google()\n'
+                  '        mavenCentral()\n'
+                  '        gradlePluginPortal()\n'
+                  '    }\n'
+                  '}\n\n'
+              )
+              s = plugin + s
+              old = '    repositories {\n        google()\n        mavenCentral()\n    }'
+              new = '    repositories {\n' + mirrors + '        google()\n        mavenCentral()\n    }'
+              s = s.replace(old, new, 1)
+              open(p, 'w', encoding='utf-8').write(s)
+          print(open(p, encoding='utf-8').read())
+          PY
+
       - name: Runtime (rootfs, proot, Node)
         run: |
           set -euo pipefail
