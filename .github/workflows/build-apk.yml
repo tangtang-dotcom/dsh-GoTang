@@ -68,6 +68,7 @@ jobs:
       - name: Gradle mirrors
         run: |
           set -euo pipefail
+          source tooling/env.sh
           FLUTTER_ROOT="$(dirname "$(dirname "$(command -v flutter)")")"
           python3 - "$FLUTTER_ROOT/packages/flutter_tools/gradle/settings.gradle.kts" <<'PY'
           import sys
