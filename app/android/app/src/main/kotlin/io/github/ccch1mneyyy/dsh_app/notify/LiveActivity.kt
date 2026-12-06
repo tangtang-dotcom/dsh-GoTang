@@ -118,7 +118,8 @@ object LiveActivity {
         val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (prefs.getBoolean(K_ENABLED, true) != enabled) prefs.edit().putBoolean(K_ENABLED, enabled).apply()
         this.packId = packId?.takeIf { it.isNotEmpty() && it != "none" }
-        this.agent = agent
+        // The agent's own map carries no pack: the pet comes from this call's top-level field.
+        this.agent = agent?.copy(packId = this.packId ?: agent.packId)
         refresh(ctx)
     }
 
