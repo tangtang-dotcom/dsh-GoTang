@@ -66,6 +66,7 @@ object LiveActivity {
 
     private const val PREFS = "dsh_live"
     private const val K_ENABLED = "enabled"
+    private const val K_PACK = "packId"
     private const val MIN_GAP_MS = 600L
     private const val REFRESH_MS = 4 * 60_000L
     private const val TIMEOUT_MS = 10 * 60_000L
@@ -91,6 +92,8 @@ object LiveActivity {
     private var phoneSince = 0L
     private var portraitKey: String? = null
     private var portrait: Bitmap? = null
+    /** A post wanted a pet picture the overlay couldn't draw yet; retry on the next refresh. */
+    private var portraitMiss = false
 
     /** The app DSH works in and its icon as the island shows it (the floating bar found it; [setPhoneIcon]). */
     @Volatile private var phoneIcon: Pair<String, Bitmap>? = null
@@ -117,7 +120,9 @@ object LiveActivity {
         val ctx = attach(context)
         val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (prefs.getBoolean(K_ENABLED, true) != enabled) prefs.edit().putBoolean(K_ENABLED, enabled).apply()
-        this.packId = packId?.takeIf { it.isNotEmpty() && it != "none" }
+        val chosen = packId?.takeIf { it.isNotEmpty() && it != "none" }
+        this.packId = chosen
+        if (chosen != null) prefs.edit().putString(K_PACK, chosen).apply() else prefs.edit().remove(K_PACK).apply()
         // The agent's own map carries no pack: the pet comes from this call's top-level field.
         this.agent = agent?.copy(packId = this.packId ?: agent.packId)
         refresh(ctx)
@@ -226,7 +231,23 @@ object LiveActivity {
     fun settingsIntent(context: Context): Intent =
         Intent(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
 
-    private fun attach(context: Context): Context = context.applicationContext.also { app = it }
+    /**
+     * The last pet the engine named, kept for the notifications phone control posts
+     * while no engine is running. The UI's own preference is the fallback.
+     */
+    private fun attach(context: Context): Context {
+        val ctx = context.applicationContext
+        app = ctx
+        if (packId == null) {
+            val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            packId = prefs.getString(K_PACK, null)?.takeIf { it.isNotEmpty() && it != "none" }
+                ?: runCatching {
+                    ctx.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+                        .getString("flutter.pet.pack", null)
+                }.getOrNull()?.takeIf { it.isNotEmpty() && it != "none" }
+        }
+        return ctx
+    }
 
     private fun enabled(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(K_ENABLED, true)
 
@@ -257,7 +278,8 @@ object LiveActivity {
             shown = null
             return
         }
-        if (content == shown) return
+        if (content == shown && !portraitMiss) return
+        portraitMiss = false
         runCatching { post(ctx, content) }.onFailure { return }
         posted = true
         shown = content
@@ -380,9 +402,12 @@ object LiveActivity {
         val key = "$pack/$mood"
         if (key == portraitKey) return portrait
         val px = (PORTRAIT_DP * ctx.resources.displayMetrics.density).toInt().coerceIn(96, 256)
-        portrait = PetOverlay.portrait(pack, mood, px)
-        portraitKey = key
-        return portrait
+        val drawn = PetOverlay.portrait(pack, mood, px)
+        portrait = drawn
+        // A null is usually "the overlay is not up yet": ask again next post.
+        portraitKey = if (drawn != null) key else null
+        if (drawn == null) portraitMiss = true
+        return drawn
     }
 
     private fun ensureChannel(ctx: Context, nm: NotificationManager) {

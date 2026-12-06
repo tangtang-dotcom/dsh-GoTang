@@ -22,7 +22,6 @@ import '../../state/sessions_state.dart' show currentSessionProvider;
 import '../bots/bot_alerts.dart';
 import '../chat/chat_screen.dart';
 import '../chat/composer_toast.dart' show composerToastGap;
-import '../common/steady_keyboard_inset.dart';
 import '../engine/engine_screen.dart';
 import '../engine/reset_outcome.dart';
 import '../features/all_features_page.dart';
@@ -88,16 +87,8 @@ class HomeShell extends ConsumerStatefulWidget {
 }
 
 class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateMixin {
-  /// The chat page is ~1000 lines of build and watches dozens of providers.
-  /// The shell itself rebuilds when the keyboard changes the page padding, so
-  /// keep the same widget instance: only the layout changes, ChatScreen's
-  /// element is reused instead of rebuilt.
-  Widget? _chat;
-
   Widget get _chatOrBuild =>
-      _chat ??= SteadyKeyboardInset(
-        child: widget.chatBuilder?.call(_onMenu) ?? ChatScreen(onOpenDrawer: _onMenu, backdrop: false),
-      );
+      widget.chatBuilder?.call(_onMenu) ?? ChatScreen(onOpenDrawer: _onMenu, backdrop: false);
 
   late final AnimationController _drawer = AnimationController(
     vsync: this,
