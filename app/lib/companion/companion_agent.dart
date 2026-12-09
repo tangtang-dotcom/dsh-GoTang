@@ -49,6 +49,7 @@ import 'companion_public_lookup.dart';
 import 'companion_recall_prefs.dart';
 import 'companion_reminder.dart';
 import 'companion_reply.dart';
+import 'companion_screen_origins.dart';
 import 'companion_screen_pace.dart';
 import 'companion_resident_signals.dart';
 import 'companion_signals.dart';
@@ -579,27 +580,39 @@ class CompanionAgent extends ChangeNotifier {
       // Only the selected screen rows contribute this request-only detail.
       // It follows history trimming and survives a process restart, without
       // changing any stored/displayed line or inventing a fresh event.
+      final selectedRows = priorRows.skip(skip);
+      // The alternating transcript starts at the first user line. Keep any
+      // earlier screen words here in full; the live note can be abbreviated.
+      final opening = selectedRows.takeWhile((row) => row['role'] == 'assistant').map((row) => row['id']).toSet();
       final screenDetails = [
-        for (final row in priorRows.skip(skip))
-          if (row['role'] == 'assistant' && (row['id']! as String).startsWith(companionScreenLinePrefix))
-            if (row['screen_saw'] case final String saw when saw.isNotEmpty)
-              {
-                'id': row['id'], 'text': row['text'], 'saw': saw,
-                if (row['screen_app_label'] != null) 'app_label': row['screen_app_label'],
-                'said_at_utc': row['said_at_utc'],
-              }
-            // An aside in other words keeps only the app it was about.
-            else if (row['screen_app_label'] case final String app when app.isNotEmpty)
-              {'id': row['id'], 'text': row['text'], 'app_label': app, 'said_at_utc': row['said_at_utc']},
+        for (final row in selectedRows)
+          if (row['role'] == 'assistant' && (row['id']! as String).startsWith(companionScreenLinePrefix) &&
+              (row['screen_saw'] != null || row['screen_app_label'] != null || opening.contains(row['id'])))
+            {
+              'id': row['id'], 'text': row['text'],
+              if (row['screen_saw'] case final String saw when saw.isNotEmpty) 'saw': saw,
+              if (row['screen_app_label'] != null) 'app_label': row['screen_app_label'],
+              'said_at_utc': row['said_at_utc'],
+            },
       ];
       final data = {...?run.context?.data, if (screenDetails.isNotEmpty) 'screenLines': screenDetails};
       // A live screen note and the stored line are the same observation.
       // After forgetting, restart, or budget trimming, neither may outlive the other.
       if (data['events'] case final List events) {
-        final retained = {for (final row in priorRows.skip(skip)) row['id']};
-        final visible = events.cast<Map>().where((event) =>
-            event['kind'] != 'screen' || !(event['id'] as String).startsWith(companionScreenLinePrefix) ||
-            retained.contains(event['id'])).toList();
+        final retained = {for (final row in selectedRows) row['id']: row};
+        final visible = [
+          for (final event in events.cast<Map<String, Object?>>())
+            if (event['kind'] != 'screen' || !(event['id'] as String).startsWith(companionScreenLinePrefix))
+              event
+            else if (retained[event['id']] case final row?)
+              // The live note quotes what was originally displayed. Its id
+              // survives an edit, so render the current words for that note.
+              if (row['source_rev'] == 1) event else {
+                ...event,
+                'detail': companionScreenNote(row['text']! as String,
+                    app: row['screen_app_label'] as String?, saw: row['screen_saw'] as String?),
+              },
+        ];
         if (visible.isEmpty) {
           data.remove('events');
         } else {
@@ -657,19 +670,20 @@ class CompanionAgent extends ChangeNotifier {
       if (!_current(run)) return null;
       var messages = messagesFrom(0);
       var input = CompanionAgentInput(system: system, messages: messages, tools: toolJson);
+      final source = ModelSelection(provider: route.provider, model: route.model);
       final requestId = run.memory.store.reserveRequest(
         category: 'chat',
-        provider: route.provider,
-        model: route.model,
+        provider: source.provider,
+        model: source.model,
         inputTokens: estimateTokens(input.json).ceil(),
         outputTokens: 800,
       )!;
-      final request = _CompanionAgentRequest(requestId);
+      final request = _CompanionAgentRequest(requestId, lightModel: source.model);
       run.request = request;
       run.memory.retainReceipt(request.settled.future);
       final priorText = run.text;
       var answered = false;
-      Map<String, Object?>? pendingUsage;
+      Map<String, Object?>? observedUsage, pendingUsage;
       void recordUsage(Map<String, Object?> usage) {
         run.memory.store.recordUsage(requestId, usage);
         run.memory.store.finishRequest(requestId, terminal: usage['terminal']! as String);
@@ -715,20 +729,31 @@ class CompanionAgent extends ChangeNotifier {
             request.sent = true;
           },
           onUsage: (usage) {
-            // These identities never come from current UI/turn fields.
+            observedUsage = usage;
+            if (route is CompanionLightMemoryTransport && request.sent && usage['complete'] == true &&
+                usage['terminal'] == 'complete' && usage['stop_reason'] == 'end_turn' &&
+                request.text.trim().isNotEmpty && !run.externalNoticeContent && _current(run)) {
+              request.completedReply = (provider: source.provider, model: source.model, usage: usage, saidAt: DateTime.now());
+            }
             try {
               recordUsage(usage);
             } on SqliteException catch (error) {
-              if (error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED) rethrow;
+              final locked = error.resultCode == SqlError.SQLITE_BUSY || error.resultCode == SqlError.SQLITE_LOCKED;
+              if (!locked && error.resultCode != SqlError.SQLITE_READONLY && error.resultCode != SqlError.SQLITE_FULL) {
+                rethrow;
+              }
               // The provider already answered. Let its stream and the reply finish.
               pendingUsage = usage;
-              run.memory.store.deferScreenUsage(
-                archiveId: run.memory.store.archive['id']! as String,
-                requestId: requestId,
-                provider: route.provider,
-                model: route.model,
-                usage: usage,
-              );
+              if (request.completedReply != null) {
+                _journalCompletedReply(run, request, retrySeparately: !locked);
+              } else {
+                run.memory.store.deferScreenUsage(
+                  archiveId: run.memory.store.archiveId, requestId: requestId,
+                  provider: source.provider, model: source.model, usage: usage,
+                );
+              }
+              // Preserve the returned evidence before reporting the primary write failure.
+              if (!locked) rethrow;
             }
             if (!_disposed) _onUsage?.call(CompanionUsage.fromReceipt(usage));
           },
@@ -762,9 +787,22 @@ class CompanionAgent extends ChangeNotifier {
           await request.drain();
         } finally {
           try {
-            if (pendingUsage case final usage?) {
+            final notSent = request.notSentProven && !request.sent;
+            final receipt = observedUsage;
+            if (notSent && receipt != null) {
+              run.memory.finishChatWrite(() {
+                run.memory.store.recordUnsentUsage(requestId, receipt);
+                request.finalized = true;
+                run.memory.changed();
+              }, onQueued: () {
+                run.memory.store.deferScreenUsage(
+                  archiveId: run.memory.store.archive['id']! as String, requestId: requestId,
+                  provider: source.provider, model: source.model, usage: receipt, notSent: true,
+                );
+              });
+            } else if (pendingUsage case final usage?) {
               run.memory.finishChatWrite(() => recordUsage(usage));
-            } else if (request.notSentProven && !request.sent) {
+            } else if (notSent) {
               run.memory.store.finishRequest(requestId, terminal: 'not_sent');
             } else if (!request.finalized) {
               run.memory.store.finishRequest(
@@ -793,19 +831,33 @@ class CompanionAgent extends ChangeNotifier {
     }
   }
 
+  bool _journalCompletedReply(_CompanionAgentRun run, _CompanionAgentRequest request, {required bool retrySeparately}) {
+    if (request.replyJournaled) return true;
+    final reply = request.completedReply!;
+    // A later room visit can retry this exact receipt without keeping the turn or its transport alive.
+    final owner = run.memory;
+    final source = run.source;
+    final revision = run.controlRevision;
+    final id = request.id;
+    final words = request.text;
+    return request.replyJournaled = owner.journalChatReply(id, () => owner.store.deferCompletedChatReply(
+      source: source, requestId: id, controlRevision: revision, text: words,
+      saidAt: reply.saidAt, provider: reply.provider, model: reply.model, usage: reply.usage,
+    ), retryUsage: retrySeparately ? reply.usage : null);
+  }
+
   void _saveReply(_CompanionAgentRun run, _CompanionAgentRequest request) {
     if (request.saved ||
         run.externalNoticeContent ||
         run.discard ||
-        request.text.trim().isEmpty ||
-        run.memory.store.archive['control_revision'] != run.controlRevision) {
+        request.text.trim().isEmpty) {
       return;
     }
     final id = 'reply:${run.source['id']}:${request.id}';
     final words = request.text;
     final range = (start: run.text.length - words.length, end: run.text.length);
     final revision = run.controlRevision;
-    final now = DateTime.now();
+    final now = request.completedReply?.saidAt ?? DateTime.now();
     run.memory.finishChatWrite(() {
       try {
         _save(run, id, words, saidAt: now, expectedControlRevision: revision);
@@ -814,7 +866,8 @@ class CompanionAgent extends ChangeNotifier {
         rethrow;
       }
       run.unpresentedReplies[id] = range;
-    });
+    }, journalReply: request.completedReply == null ? null : (retrySeparately) =>
+        _journalCompletedReply(run, request, retrySeparately: retrySeparately));
     request.saved = true;
   }
 
@@ -982,7 +1035,9 @@ class _CompanionAgentRun {
 }
 
 class _CompanionAgentRequest extends CompanionAgentModelRequest {
-  _CompanionAgentRequest(super.id);
+  _CompanionAgentRequest(super.id, {super.lightModel});
 
+  ({String provider, String model, Map<String, Object?> usage, DateTime saidAt})? completedReply;
+  bool replyJournaled = false;
   bool saved = false;
 }
