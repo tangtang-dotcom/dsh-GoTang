@@ -1,4 +1,4 @@
-// The link API (docs/design/share-links.md). The server only ever sees ciphertext.
+// The link API (docs/design/sharing.md). The server only ever sees ciphertext.
 
 import type { Env } from './env';
 import { expiresAt, newId, objectKey, parseTtl, tierOfId, tierOfTtl } from './ids';
@@ -183,7 +183,7 @@ export async function fetchBlob(request: Request, env: Env, id: string): Promise
 export async function remove(request: Request, env: Env, id: string): Promise<Response> {
   const admin = request.headers.get('X-Admin-Key');
   const auth = request.headers.get('Authorization') ?? '';
-  const bearer = /^Bearer\s+([A-Za-z0-9_-]{16,128})$/.exec(auth.trim())?.[1] ?? null;
+  const bearer = /^Bearer\s+([A-Za-z0-9_-]{16,128})$/i.exec(auth.trim())?.[1] ?? null;
   if (admin === null && bearer === null) return error(401, 'unauthorized');
   const adminAllowed = admin !== null && !!env.ADMIN_KEY && env.ADMIN_KEY.length >= 32 && (await sameSecret(admin, env.ADMIN_KEY));
   if (!adminAllowed && !(await burstAllowed(env.READ_LIMIT, clientKey(request)))) {

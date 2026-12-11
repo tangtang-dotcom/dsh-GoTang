@@ -77,6 +77,7 @@ import '../chat/render/markdown_image.dart' show MarkdownImageScope;
 import '../chat/voice/voice_controller.dart';
 import '../common/app_dialog.dart';
 import '../common/app_sheet.dart';
+import '../common/brief_notice.dart';
 import '../common/discard_guard.dart';
 import '../common/empty_view.dart';
 import '../common/fade_in.dart';
@@ -85,6 +86,7 @@ import '../modes/mode_switch.dart';
 import '../settings/appearance/appearance_page.dart' show AccentDot;
 import '../settings/settings_widgets.dart';
 import '../theme/app_icons.dart';
+import '../theme/shapes.dart' show AppSpace;
 import '../theme/app_theme.dart';
 import '../theme/glass.dart';
 import '../theme/semantic_colors.dart';
@@ -117,7 +119,7 @@ import 'companion_tasks_page.dart';
 import '../../companion/social/social_models.dart';
 import 'social/porch_page.dart';
 import 'social/porch_sheets.dart';
-import 'social/porch_style.dart' show showSocialFailure;
+import 'social/porch_style.dart' show socialFailureText;
 import 'social/postcard.dart';
 
 /// The person removed her pack: the one inside the app waits to be asked for.
@@ -128,6 +130,9 @@ const _homeHintDoneKey = 'companion_home_hint_done';
 /// Which view of her room the person left it in: 'chat' (the full log, she in
 /// its glass ball), 'half' (the log under her) or nothing (her stage).
 const _roomViewKey = 'companion_room_view';
+
+/// Where the person put her in the full log's ball, per model (her moves' key).
+const _orbFrameKey = 'companion_orb_frame';
 
 /// Her input's height before it is measured: what the open log keeps clear.
 const _composerRoom = 64.0;
@@ -263,6 +268,11 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   bool _logOpen = false;
   bool _logFull = false;
   ({Offset center, double radius})? _portrait;
+
+  /// Where she's been moved in that window, this model's ([_movesKey]): read
+  /// for [_orbFrameOf].
+  CompanionOrbFrame _orbFrame = CompanionOrbFrame.none;
+  String? _orbFrameOf;
   bool _phoneLog = false;
   bool _viewRestored = false;
 
@@ -500,10 +510,15 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     _mapHandoff = CompanionMapHandoff(ref.read(companionMapsProvider));
     // Anonymous usage statistics: the room was opened once more.
     ref.read(usageStatsProvider.notifier).count(UsageCount.room);
-    // A trip that fell through after she left: say why, and she is home again.
+    // Say whether a visit has paused or failed before acknowledging the notice.
     ref.listenManual(companionSocialProvider.select((s) => s.visitFailure), (_, failure) {
       if (failure == null || !mounted) return;
-      showSocialFailure(_themedContext ?? context, failure);
+      final social = ref.read(companionSocialProvider);
+      final paused = failure == SocialFailure.visitFailed && social.outing != null && social.hasRetryableVisits;
+      showBriefNotice(
+        _themedContext ?? context,
+        paused ? context.l10n.porchVisitStalled : socialFailureText(context.l10n, failure),
+      );
       ref.read(companionSocialProvider.notifier).acknowledgeHomecoming();
     });
     _initiative = ref.read(companionInitiativeProvider);
@@ -1000,6 +1015,21 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       _stage.command('emotion', {'name': 'happy', 'hold': 3600});
       _stage.command('action', {'name': 'hop'});
       _say(l10n.companionGreetEasterEgg);
+      return;
+    }
+    if (easterEgg.takeWorkshopEcho(now: now) case final echo?) {
+      _stage.command('emotion', {'name': 'happy', 'hold': 3800});
+      _stage.command('action', {'name': 'hop'});
+      _say(switch (echo.kind) {
+        WorkshopMilestoneKind.likes =>
+          echo.topWorkTitle != null
+              ? l10n.companionGreetWorkshopLikesWork(echo.topWorkTitle!, echo.total)
+              : l10n.companionGreetWorkshopLikes(echo.total),
+        WorkshopMilestoneKind.downloads =>
+          echo.topWorkTitle != null
+              ? l10n.companionGreetWorkshopDownloadsWork(echo.topWorkTitle!, echo.total)
+              : l10n.companionGreetWorkshopDownloads(echo.total),
+      });
       return;
     }
     easterEgg.syncAmbientBadges(now: now, hasCompanion: true);
@@ -1573,11 +1603,19 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     final key = fingerprint == null ? (_character.name ?? 'default') : 'moc:$fingerprint';
     final saved = await companionMovesSaved(key);
     if (!mounted || epoch != _movesEpoch) return;
+    final model = key != _orbFrameOf;
     _movesKey = key;
+    _orbFrameOf = key;
     setState(() {
       _moves = CompanionMoves.from(info, saved);
+      if (model) _orbFrame = CompanionOrbFrame.none;
       _rebaseMarks();
     });
+    if (model) {
+      // Another model: her own framing until this one's is read, not the last one's.
+      if (_logOpen && _logFull) _placeForLog();
+      unawaited(_loadOrbFrame(key));
+    }
     _attachment.updateCharacter(_character, _moves, sourceKey: _characterSourceKey);
   }
 
@@ -2814,18 +2852,21 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
 
   /// Her stage leaves room for the log: above the drawer, in the full log's
   /// window once it has reported where that is, or the whole room again.
-  void _placeForLog() {
+  void _placeForLog({bool quick = false}) {
     final portrait = _portrait;
     if (!_logOpen) {
       _stage.command('place', {'mode': 'room'});
     } else if (!_logFull) {
       _stage.command('place', {'mode': 'top', 'share': companionLogHalfTop + 0.04});
     } else if (portrait != null) {
+      final frame = _orbFrame;
       _stage.command('place', {
         'mode': 'portrait',
         'cx': portrait.center.dx,
         'cy': portrait.center.dy,
         'r': portrait.radius,
+        if (frame != CompanionOrbFrame.none) ...{'dx': frame.dx, 'dy': frame.dy, 'zoom': frame.zoom},
+        if (quick) 'quick': true,
       });
     }
   }
@@ -2841,6 +2882,30 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   void _onPortrait(Offset center, double radius) {
     _portrait = (center: center, radius: radius);
     if (_logOpen && _logFull) _placeForLog();
+  }
+
+  Future<void> _loadOrbFrame(String key) async {
+    final prefs = await SharedPreferences.getInstance();
+    final frame = CompanionOrbFrame.decode(prefs.getString('$_orbFrameKey.$key')) ?? CompanionOrbFrame.none;
+    if (!mounted || key != _movesKey || frame == _orbFrame) return;
+    setState(() => _orbFrame = frame);
+    if (_logOpen && _logFull) _placeForLog();
+  }
+
+  /// Moved in her ball by the person: she follows the finger, and where she
+  /// was left is where this model sits in it from now on.
+  void _onOrbFrame(CompanionOrbFrame frame, {required bool settled}) {
+    if (frame != _orbFrame) {
+      setState(() => _orbFrame = frame);
+      if (_logOpen && _logFull) _placeForLog(quick: !settled);
+    }
+    if (!settled) return;
+    final key = '$_orbFrameKey.$_movesKey';
+    unawaited(
+      SharedPreferences.getInstance().then(
+        (prefs) => frame == CompanionOrbFrame.none ? prefs.remove(key) : prefs.setString(key, frame.encode()),
+      ),
+    );
   }
 
   void _showPreview(Widget page) {
@@ -3007,6 +3072,8 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
             sessionId: id,
             bottomInset: bottomInset,
             onPortrait: _onPortrait,
+            orbFrame: _orbFrame,
+            onOrbFrame: _onOrbFrame,
             richScope: (entry, child) {
               final reply = entry.messageId == null ? null : replies[entry.messageId];
               final seq = entry.tool?.item.seq ?? reply?.seq;
@@ -3053,6 +3120,8 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       activity: _activity,
       bottomInset: bottomInset,
       onPortrait: _onPortrait,
+      orbFrame: _orbFrame,
+      onOrbFrame: _onOrbFrame,
     );
   }
 
@@ -4158,10 +4227,20 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
               tint: 1,
               title: l10n.companionModelTitle,
               subtitle: light ? null : l10n.companionModelFullHint,
-              value: Text(
-                light
-                    ? _lightModelName(l10n, ref.read(settingsProvider).companionLightModel)
-                    : modelShortName(ref.read(chatProvider(_sessionId!)).model, null),
+              // A relay's model name runs long: it keeps to one line and half the row, so the
+              // title and its note beside it never stand one character to a line.
+              value: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: max(88, (min(MediaQuery.sizeOf(context).width, AppSpace.readingWidth) - 160) / 2),
+                ),
+                child: Text(
+                  light
+                      ? _lightModelName(l10n, ref.read(settingsProvider).companionLightModel)
+                      : modelShortName(ref.read(chatProvider(_sessionId!)).model, null),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.end,
+                ),
               ),
               onTap: () => run(_chooseModel),
             ),

@@ -1,4 +1,4 @@
-// dsh-go conversation viewer (docs/design/share-codes.md). One source,
+// dsh-go conversation viewer (docs/design/sharing.md). One source,
 // three ways a conversation arrives ([boot]):
 //
 //   - a `.dshgo` file picked or dropped on the landing page (site/share/);
@@ -202,8 +202,10 @@
     return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   }
 
-  async function inflate(bytes, limit) {
-    var stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+  async function inflate(bytes, limit, format) {
+    var decoder;
+    try { decoder = new DecompressionStream(format || 'deflate-raw'); } catch (e) { throw new Error('browser'); }
+    var stream = new Blob([bytes]).stream().pipeThrough(decoder);
     var reader = stream.getReader();
     var chunks = [];
     var total = 0;
@@ -401,12 +403,10 @@
     }
     var text;
     try {
-      var stream = new Blob([plain]).stream().pipeThrough(new DecompressionStream('gzip'));
-      text = await new Response(stream).text();
+      text = new TextDecoder().decode(await inflate(plain, 64 * 1024 * 1024, 'gzip'));
     } catch (e) {
       throw new Error('format');
     }
-    if (text.length > 64 * 1024 * 1024) throw new Error('format');
     return text;
   }
 
@@ -422,7 +422,9 @@
     }
     if (res.status === 404 || res.status === 410) throw new Error('gone');
     if (!res.ok) throw new Error('network');
-    var text = await decryptHosted(await res.arrayBuffer(), keyText);
+    var bytes;
+    try { bytes = await res.arrayBuffer(); } catch (e) { throw new Error('network'); }
+    var text = await decryptHosted(bytes, keyText);
     var opened = await openFile(text);
     opened.fileText = text;
     return opened;
@@ -559,7 +561,8 @@
 
   function inline(text, parent) {
     // Code spans first, then emphasis / links in the rest.
-    var re = /(`+)([\s\S]*?[^`])\1(?!`)|\*\*([^*\n]+)\*\*|__([^_\n]+)__|~~([^~\n]+)~~|\*([^*\s][^*\n]*?)\*|(?:^|(?<=[\s(]))_([^_\s][^_\n]*?)_(?=$|[\s).,!?;:])|\[([^\]\n]+)\]\(([^()\s]+)(?:\s+"[^"]*")?\)|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])|\$([^$\n]+)\$/g;
+    // Avoid lookbehind so older browsers can reach the compatibility message.
+    var re = /(`+)([\s\S]*?[^`])\1(?!`)|\*\*([^*\n]+)\*\*|__([^_\n]+)__|~~([^~\n]+)~~|\*([^*\s][^*\n]*?)\*|(?:^|[\s(])_([^_\s][^_\n]*?)_(?=$|[\s).,!?;:])|\[([^\]\n]+)\]\(([^()\s]+)(?:\s+"[^"]*")?\)|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])|\$([^$\n]+)\$/g;
     var at = 0;
     var m;
     while ((m = re.exec(text))) {
@@ -567,7 +570,10 @@
       if (m[1]) parent.appendChild(el('code', null, m[2]));
       else if (m[3] || m[4]) { var b = el('strong'); inline(m[3] || m[4], b); parent.appendChild(b); }
       else if (m[5]) { var s = el('del'); inline(m[5], s); parent.appendChild(s); }
-      else if (m[6] || m[7]) { var i = el('em'); inline(m[6] || m[7], i); parent.appendChild(i); }
+      else if (m[6] || m[7]) {
+        if (m[7] && m[0].charAt(0) !== '_') parent.appendChild(document.createTextNode(m[0].charAt(0)));
+        var i = el('em'); inline(m[6] || m[7], i); parent.appendChild(i);
+      }
       else if (m[8]) {
         if (SAFE_URL.test(m[9])) {
           var a = el('a');
@@ -595,14 +601,23 @@
     var p = el('p');
     lines.forEach(function (l, i) {
       if (i > 0) p.appendChild(/ {2,}$|\\$/.test(lines[i - 1]) ? el('br') : document.createTextNode('\n'));
-      inline(l.replace(/\\$/, '').replace(/ {2,}$/, ''), p);
+      if (i + 1 < lines.length) l = l.replace(/\\$/, '');
+      inline(l.replace(/ {2,}$/, ''), p);
     });
     parent.appendChild(p);
   }
 
   function splitRow(row) {
     var t = row.trim().replace(/^\|/, '').replace(/\|$/, '');
-    return t.split(/(?<!\\)\|/).map(function (c) { return c.trim().replace(/\\\|/g, '|'); });
+    var cells = [], at = 0;
+    for (var i = 0; i < t.length; i++) {
+      if (t.charAt(i) === '|' && t.charAt(i - 1) !== '\\') {
+        cells.push(t.slice(at, i));
+        at = i + 1;
+      }
+    }
+    cells.push(t.slice(at));
+    return cells.map(function (c) { return c.trim().replace(/\\\|/g, '|'); });
   }
 
   function table(rows, parent) {
@@ -642,6 +657,12 @@
     });
   }
 
+  /** What closes the code fence [line] opens (same marker, at least as long), or null. */
+  function fenceCloser(line) {
+    var fence = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
+    return fence && new RegExp('^' + fence[1].charAt(0) + '{' + fence[1].length + ',}$');
+  }
+
   function markdown(src, parent) {
     var lines = String(src).replace(/\r\n?/g, '\n').split('\n');
     var i = 0;
@@ -652,11 +673,11 @@
       var fence = /^\s{0,3}(`{3,}|~{3,})\s*([^`\s]*)?.*$/.exec(l);
       if (fence) {
         flush();
-        var mark = fence[1];
+        var closing = fenceCloser(l);
         var lang = (fence[2] || '').toLowerCase();
         var body = [];
         i++;
-        while (i < lines.length && !(lines[i].trim().indexOf(mark.charAt(0) === '`' ? '```' : '~~~') === 0 && lines[i].trim().replace(/[`~]/g, '') === '')) {
+        while (i < lines.length && !closing.test(lines[i].trim())) {
           body.push(lines[i]);
           i++;
         }
@@ -722,9 +743,11 @@
   /** Text cut mid-stream, closed for display: an open code span or bold. */
   function repairStream(text) {
     var lines = text.split('\n');
-    var fences = 0;
-    lines.forEach(function (l) { if (/^\s{0,3}(```|~~~)/.test(l)) fences++; });
-    if (fences % 2) return text; // inside a code block: shown as code already
+    var closing = null;
+    lines.forEach(function (l) {
+      if (closing) { if (closing.test(l.trim())) closing = null; } else closing = fenceCloser(l);
+    });
+    if (closing) return text; // inside a code block: shown as code already
     var last = lines[lines.length - 1];
     var ticks = (last.match(/`/g) || []).length;
     if (ticks % 2) last += '`';
@@ -760,13 +783,13 @@
     css: 'important',
     yaml: 'true false null yes no on off'
   };
-  var LIT = { 'true': 1, 'false': 1, 'null': 1, 'undefined': 1, 'None': 1, 'True': 1, 'False': 1, 'nil': 1 };
-  var ALIAS = {
+  var LIT = Object.assign(Object.create(null), { 'true': 1, 'false': 1, 'null': 1, 'undefined': 1, 'None': 1, 'True': 1, 'False': 1, 'nil': 1 });
+  var ALIAS = Object.assign(Object.create(null), {
     javascript: 'js', jsx: 'js', ts: 'js', typescript: 'js', tsx: 'js', mjs: 'js', cjs: 'js', json: 'js', jsonc: 'js',
     python: 'py', py3: 'py', bash: 'sh', shell: 'sh', zsh: 'sh', console: 'sh', sh: 'sh', fish: 'sh', ps1: 'sh', powershell: 'sh',
     golang: 'go', rs: 'rust', cpp: 'c', 'c++': 'c', h: 'c', hpp: 'c', cs: 'c', csharp: 'c', java: 'c', kotlin: 'c', kt: 'c', swift: 'c', scala: 'c', php: 'c',
     yml: 'yaml', scss: 'css', less: 'css', postgres: 'sql', mysql: 'sql', sqlite: 'sql', dart: 'dart', go: 'go', rust: 'rust', c: 'c', sql: 'sql', css: 'css', yaml: 'yaml', js: 'js'
-  };
+  });
 
   function highlight(code, lang, parent) {
     var family = ALIAS[lang] || null;
@@ -781,7 +804,7 @@
     if (!family || code.length > 60000) { parent.textContent = code; return; }
     var hash = family === 'py' || family === 'sh' || family === 'yaml';
     var slash = family !== 'py' && family !== 'sh' && family !== 'yaml' && family !== 'sql';
-    var words = {};
+    var words = Object.create(null);
     (KW[family] || '').split(' ').forEach(function (w) { words[w] = 1; });
     var ci = family === 'sql';
     var re = new RegExp([
@@ -1001,6 +1024,7 @@
     var now = 0;
     var speed = 1;
     var playing = false;
+    var autoplayTimer = 0;
     var raf = 0;
     var lastTick = 0;
     var follow = true;
@@ -1073,7 +1097,7 @@
       g.appendChild(icon('think'));
       ln.appendChild(g);
       ln.appendChild(el('span', 'dv-label', active ? tr('thinkingActive') : tr('thinking')));
-      ln.appendChild(el('span', 'dv-detail', text.replace(/\s+/g, ' ').slice(0, 160)));
+      ln.appendChild(el('span', 'dv-detail', textPrefix(text.replace(/\s+/g, ' '), 160)));
       if (active) ln.appendChild(el('span', 'dv-spin'));
       ln.appendChild(icon('chevron', 'dv-chev'));
       row.appendChild(ln);
@@ -1307,6 +1331,7 @@
         if (answer >= 0) {
           if (answerThink) out.push(thinkPart(answer));
           out.push(answerPart(answer, foot));
+          liveRange(out, answer + 1, to);
         } else if (foot) out.push(footPart(ti, foot));
         return;
       }
@@ -1319,8 +1344,10 @@
         }
       });
       keptParts.forEach(function (x) { out.push(x); });
-      if (answer >= 0) out.push(answerPart(answer, foot));
-      else if (foot) out.push(footPart(ti, foot));
+      if (answer >= 0) {
+        out.push(answerPart(answer, foot));
+        liveRange(out, answer + 1, to);
+      } else if (foot) out.push(footPart(ti, foot));
     }
 
     function thinkPart(i) {
@@ -1430,6 +1457,8 @@
     }
 
     function play() {
+      clearTimeout(autoplayTimer);
+      autoplayTimer = 0;
       if (now >= duration) { now = 0; follow = true; window.scrollTo(0, 0); }
       playing = true;
       lastTick = 0;
@@ -1438,6 +1467,8 @@
     }
 
     function pause() {
+      clearTimeout(autoplayTimer);
+      autoplayTimer = 0;
       playing = false;
       if (raf) cancelAnimationFrame(raf);
       raf = 0;
@@ -1477,7 +1508,7 @@
 
     setPlayIcon();
     render();
-    if (opts.autoplay !== false && duration > 0) setTimeout(play, 500);
+    if (opts.autoplay !== false && duration > 0) autoplayTimer = setTimeout(play, 500);
     else if (duration <= 0) showAll();
 
     return {
@@ -1519,6 +1550,7 @@
   /** 「查看对话」: pick a `.dshgo` file or drop one anywhere on the page. */
   function opener(host, opts) {
     opts = opts || {};
+    var selection = 0;
     var input = el('input');
     input.type = 'file';
     input.accept = '.dshgo,application/vnd.dshgo+json,application/json';
@@ -1533,14 +1565,17 @@
     c.appendChild(error);
     async function take(file) {
       if (!file) return;
+      var selected = ++selection;
       if (file.size > 32 * 1024 * 1024) { error.textContent = tr('fileTooLarge'); error.hidden = false; return; }
       try {
         var text = await file.text();
         var opened = await openFile(text);
+        if (selected !== selection) return;
         mount(host, opened.conversation, { assets: opened.assets, fileText: text, download: opts.download });
         document.title = opened.conversation.title + ' · dsh-go';
         detachDrop();
       } catch (e) {
+        if (selected !== selection) return;
         error.textContent = errorText(e);
         error.hidden = false;
       }
@@ -1634,6 +1669,7 @@
     timeline: timeline,
     mount: mount,
     markdown: markdown,
+    repairStream: repairStream,
     errorText: errorText,
     PACE: PACE
   };
