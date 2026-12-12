@@ -112,7 +112,8 @@ try {
 
   console.log('== appAuth/list on a fresh home')
   const fresh = await value('appAuth/list')
-  check(JSON.stringify(fresh) === JSON.stringify({ providers: [{ id: 'openai-codex', signedIn: false }, { id: 'anthropic', signedIn: false }] }), `list: ${JSON.stringify(fresh)}`)
+  const unsigned = ['openai-codex', 'openai-codex-2', 'openai-codex-3', 'openai-codex-4', 'anthropic'].map((id) => ({ id, signedIn: false }))
+  check(JSON.stringify(fresh) === JSON.stringify({ providers: unsigned }), `list: ${JSON.stringify(fresh)}`)
   check(Object.keys((await piAi()).value.providers ?? {}).length === 0, 'no llm-pi-ai route before sign-in')
 
   for (const [provider, authorize, port] of [
@@ -145,8 +146,12 @@ try {
     `${existing.trimEnd()}\n${records}  llm-pi-ai/openai-codex:\n    kind: grant\n    payload:\n      type: oauth\n      access: ${fakeAccess}\n      refresh: fake\n      expires: ${Date.now() + 86400e3}\n      accountId: fake\n`,
   )
   chmodSync(credentialsFile, 0o600)
-  await sleep(800) // credentials-local reloads on change
-  const signedIn = await value('appAuth/list')
+  let signedIn
+  for (let i = 0; i < 20; i++) {
+    await sleep(500) // credentials-local reloads on change
+    signedIn = await value('appAuth/list')
+    if (signedIn.providers[0].signedIn === true) break
+  }
   check(signedIn.providers[0].signedIn === true && signedIn.providers[0].account === 'smoke@example.invalid', `list: ${JSON.stringify(signedIn.providers[0])}`)
   check(JSON.stringify((await piAi()).user?.providers?.['openai-codex']) === '{"displayName":"ChatGPT"}', 'route llm-pi-ai.providers.openai-codex = {displayName: ChatGPT}')
   const catalog = await value('session/modelCatalog')
@@ -156,6 +161,16 @@ try {
   check((await piAi()).value.providers?.['openai-codex'] === undefined, 'signOut removed the route')
   check(!readFileSync(credentialsFile, 'utf8').includes('llm-pi-ai/openai-codex'), 'signOut deleted the grant')
   check((await value('appAuth/list')).providers[0].signedIn === false, 'list reads signed out')
+  console.log('== extra slot grant → its own provider and models')
+  writeFileSync(
+    credentialsFile,
+    `${readFileSync(credentialsFile, 'utf8').trimEnd()}\n  llm-pi-ai/openai-codex-2:\n    kind: grant\n    payload:\n      type: oauth\n      access: ${fakeAccess}\n      refresh: fake\n      expires: ${Date.now() + 86400e3}\n      accountId: fake\n`,
+  )
+  chmodSync(credentialsFile, 0o600)
+  await sleep(4000) // the slot provider registers when credentials reload
+  const slotCatalog = await value('session/modelCatalog')
+  const slotGroup = slotCatalog.groups.find((g) => (g.provider ?? g.id) === 'openai-codex-2')
+  check((slotGroup?.models?.length ?? 0) > 0, `ChatGPT 2 models in the catalog: ${(slotGroup?.models ?? []).map((m) => m.model ?? m.id).join(', ')}`)
 } catch (error) {
   fail(error.stack ?? String(error))
 } finally {

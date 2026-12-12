@@ -47,13 +47,13 @@ async function hostImport(specifier) {
     try {
       return await import(pathToFileURL(createRequire(anchor).resolve(specifier)).href)
     } catch (error) {
-      failures.push(`${anchor}: ${error?.code ?? error?.message ?? error}`)
+      failures.push(`${anchor}: ${error?.message ?? error}`)
     }
   }
   try {
     return await import(specifier)
   } catch (error) {
-    failures.push(`bare: ${error?.code ?? error?.message ?? error}`)
+    failures.push(`bare: ${error?.message ?? error}`)
   }
   throw new Error(`dsh-app auth: cannot load ${specifier} from the DSH install (${failures.join('; ')})`)
 }
@@ -233,7 +233,7 @@ export default class AppAuth extends TypertRemoteService {
         owner.authorization.registerFlow(extraCodexFlow(route, (session) => loginCodexSlot(owner, session, `llm-pi-ai/${route}`)))
       }
     })
-    ctx.inject(['llm'], async (owner) => {
+    ctx.inject(['llm', 'credentials'], async (owner) => {
       let active = true
       let registrations = []
       owner.effect(() => () => {
@@ -246,6 +246,41 @@ export default class AppAuth extends TypertRemoteService {
         this.#codexSlots = []
         this.#refreshCodex = undefined
       }, 'appAuth: OpenAI channels')
+      // Extra ChatGPT accounts: each slot serves its own route, because a
+      // settings-declared route has no models and cannot speak the Codex
+      // protocol. A slot without a grant adds no provider to the model picker.
+      this.#refreshCodex = async () => {
+        for (const registration of this.#codexSlots) registration.dispose()
+        this.#codexSlots = []
+        if (!active) return
+        // The owner exposes only the services it was injected with.
+        const credentials = owner.get('credentials')
+        if (credentials === undefined) {
+          console.error('[dsh-app ChatGPT slots] credentials service is not reachable')
+          return
+        }
+        try {
+          const { registerCodexSlotProvider } = await import('./codex-slot-provider.mjs')
+          for (const route of EXTRA_CODEX_ROUTES) {
+            const key = `llm-pi-ai/${route}`
+            const record = await credentials.readRecord(key)
+            if (record?.kind !== 'grant' || record.payload === undefined) continue
+            const displayName = `ChatGPT ${route.slice('openai-codex-'.length)}`
+            const models = await codexSlotModels(credentials, route, displayName, key)
+            if (!active) return
+            this.#codexSlots.push(registerCodexSlotProvider({ llm: owner.llm, provider: route, displayName, models }))
+          }
+        } catch (error) {
+          if (active) console.error(`[dsh-app ChatGPT slots] initialization failed: ${error?.message ?? error}`)
+        }
+      }
+      await this.#refreshCodex()
+      // A slot grant can also appear while the bridge is not the writer (a
+      // credential reload, another client), so follow the record itself.
+      const stopWatching = owner.on('credentials/record-updated', (key) => {
+        if (typeof key === 'string' && key.startsWith('llm-pi-ai/openai-codex-')) void this.#refreshCodex?.()
+      })
+      owner.effect(() => () => stopWatching(), 'appAuth: ChatGPT slots follow credentials')
       try {
         const { registerSiwcProvider } = await import('./siwc/provider.mjs')
         const channels = {}
@@ -271,31 +306,7 @@ export default class AppAuth extends TypertRemoteService {
       } catch {
         if (active) console.error('[dsh-app OpenAI channels] initialization failed')
       }
-      // Extra ChatGPT accounts: each slot serves its own route, because a
-      // settings-declared route has no models and cannot speak the Codex
-      // protocol. A slot without a grant adds no provider to the model picker.
-      this.#refreshCodex = async () => {
-        for (const registration of this.#codexSlots) registration.dispose()
-        this.#codexSlots = []
-        if (!active) return
-        const credentials = owner.get('credentials')
-        if (credentials === undefined) return
-        try {
-          const { registerCodexSlotProvider } = await import('./codex-slot-provider.mjs')
-          for (const route of EXTRA_CODEX_ROUTES) {
-            const key = `llm-pi-ai/${route}`
-            const record = await credentials.readRecord(key)
-            if (record?.kind !== 'grant' || record.payload === undefined) continue
-            const displayName = `ChatGPT ${route.slice('openai-codex-'.length)}`
-            const models = await codexSlotModels(credentials, route, displayName, key)
-            if (!active) return
-            this.#codexSlots.push(registerCodexSlotProvider({ llm: owner.llm, provider: route, displayName, models }))
-          }
-        } catch {
-          if (active) console.error('[dsh-app ChatGPT slots] initialization failed')
-        }
-      }
-      await this.#refreshCodex()
+
     })
   }
 

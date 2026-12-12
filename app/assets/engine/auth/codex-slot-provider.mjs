@@ -10,7 +10,16 @@
 // slot itself: pi-ai runs the request (so auth, refresh and the Codex protocol
 // stay pi-ai's business) with a credential store scoped to the slot's record.
 
-import { LlmAdapter, LlmError, resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
+import { createRequire } from 'node:module'
+import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+// The guest directory has no node_modules, so the adapter class comes from the
+// running engine's own install — the same anchor siwc/provider.mjs uses.
+const hostRequire = createRequire(resolve(process.argv[1] ?? '/opt/dsh/package.json'))
+const { LlmAdapter, LlmError, resolveRetryPolicy } = await import(
+  pathToFileURL(hostRequire.resolve('@deepseek-ai/dsh-llm')).href
+)
 
 const API = 'openai-codex-responses'
 
