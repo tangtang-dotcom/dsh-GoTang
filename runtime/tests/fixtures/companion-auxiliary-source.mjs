@@ -79,10 +79,10 @@ export async function piAiSourceFixture(root, engine, options = {}) {
   ]);
   assert.equal(createHash('sha256').update(source).digest('hex'),
     pins.patches['companion-screen-piai-image.diff']['0.2.2-rc.1']['node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js'].after);
-  assert.equal(manifest.name, '@earendil-works/pi-ai'); assert.equal(manifest.version, '1.5.0');
+  assert.equal(manifest.name, '@earendil-works/pi-ai'); assert.equal(manifest.version, '1.10.0');
   for (const [name, value, patch] of [
-    ['openai-completions', completions, 'piai-dashscope-system-role.diff'],
-    ['anthropic-messages', anthropic, 'piai-anthropic-opus55-thinking.diff'],
+    ['openai-completions', completions, 'ohos-provider-body-timeout.diff'],
+    ['anthropic-messages', anthropic, 'ohos-provider-stream-body-timeout.diff'],
   ]) assert.equal(createHash('sha256').update(value).digest('hex'),
     pins.patches[patch]['0.2.2-rc.1'][`node_modules/@earendil-works/pi-ai/dist/api/${name}.js`].after);
   // The owner supplies this complete pinned package and its normal dependencies.

@@ -8,13 +8,11 @@
 - **行为**：在 `observedPiUsage` 中把 `metadata.usage` 的 `inputTokens`、`outputTokens`、`cacheReadInputTokens`、`cacheWriteInputTokens` 经 `field()` 透传到 `reported`；显式 `0` 保留，缺省可选字段保持缺失，不从 `totalTokens` 或 `cacheDetails` 重复计数。
 - **验证**：`DSH_TEST_PREFIX=<prefix> node --test runtime/tests/piai-bedrock-usage-evidence.test.mjs`。
 
-## 2. 百炼 / 千问 Chat 系统消息角色（`piai-dashscope-system-role.diff`）
+## 2. 百炼 / 千问 Chat 系统消息角色（上游 1.10.0 起内置）
 
 - **契约**：百炼与千问 OpenAI Chat Completions 端点要求系统消息角色为 `system`（拒绝 `developer`），对声明思考能力（`reasoningEfforts`）的模型需关闭自动 `supportsDeveloperRole`。
-- **匹配范围**（HTTPS 默认端口，大小写及显式 `:443` 等价）：
-  - `/compatible-mode/v1`（可带尾 `/`）：`dashscope.aliyuncs.com`、`dashscope-intl.aliyuncs.com`、`cn-hongkong.dashscope.aliyuncs.com`、`maas.qianwenaiapi.com`、`cn-beijing.maas.qianwenaiapi.com`、`{workspace}.{region}.maas.aliyuncs.com`。
-  - `/v1`（可带尾 `/`）：`coding.dashscope.aliyuncs.com`、`coding-intl.dashscope.aliyuncs.com`（Coding Plan）。
-- **边界**：显式 `model.compat.supportsDeveloperRole` 始终覆盖自动判定；Responses 协议、非默认端口、HTTP 及其他域名/路径不受影响。
+- **现状**：pi-ai 1.10.0 的 `detectCompat` 只在 `provider === "openai"` 或 `api.openai.com` 时给 `supportsDeveloperRole: true`，其余端点一律 `system`，本仓库不再维护同名补丁。
+- **边界**：显式 `model.compat.supportsDeveloperRole` 仍覆盖自动判定；Responses 协议、非默认端口、HTTP 及其他域名/路径不受影响。
 - **验证**：`DSH_TEST_PREFIX=<prefix> node --test runtime/tests/piai-dashscope-system-role.test.mjs`。
 
 ## 3. Gemini OpenAI 兼容端点工具调用签名（`piai-google-tool-signature.diff`）
