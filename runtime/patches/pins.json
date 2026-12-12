@@ -1099,8 +1099,8 @@
     "piai-gemini-completed-disconnect.diff": {
       "0.2.2-rc.1": {
         "node_modules/@google/genai/dist/node/index.mjs": {
-          "before": "641cb5048e6ffb0684d938430c847c2d1de6593719e1981f7c6e72c8fc7d86df",
-          "after": "376ae1bc353b75f5a25e080f7a3e627cafb914b94a2dd66810a33b813884cf3e"
+          "before": "a5bd012cd2b60aea8fe5ddb2da67b0bc5aa608985e43d31640b8cbbcd3ef4266",
+          "after": "a2a36047d175f1c3c135464c1c39f7983baa7101f52ec1e8c6e12659200d6f91"
         }
       }
     },
