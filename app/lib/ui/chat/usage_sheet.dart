@@ -214,7 +214,9 @@ class UsageSheet extends ConsumerWidget {
             const SizedBox(height: 16),
             if (subscription == null)
               BalanceCard(title: l10n.activityUsageBalance, margin: _margin)
-            else _SubscriptionQuota(subscription: subscription, margin: _margin),
+            // 官方账号（openai-siwc）的 token 只授权调模型，读不到订阅额度。
+            else if (!isOfficialSubscription(subscription))
+              _SubscriptionQuota(subscription: subscription, margin: _margin),
           ],
         ),
       ),
