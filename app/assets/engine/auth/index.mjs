@@ -197,7 +197,18 @@ const SIWC_SLOTS = Object.freeze([
 
 
 /** The Remote methods, by implementation name (= wire method name). */
-const REMOTE_METHODS = ['list', 'usage', 'begin', 'poll', 'answer', 'cancel', 'signOut']
+const REMOTE_METHODS = [
+  'list',
+  'usage',
+  'begin',
+  'poll',
+  'answer',
+  'cancel',
+  'signOut',
+  'modelOverrides',
+  'setModelOverride',
+  'clearModelOverride',
+]
 const markRemoteMethods = []
 
 export default class AppAuth extends TypertRemoteService {
@@ -268,7 +279,13 @@ export default class AppAuth extends TypertRemoteService {
             const displayName = `ChatGPT ${route.slice('openai-codex-'.length)}`
             const models = await codexSlotModels(credentials, route, displayName, key)
             if (!active) return
-            this.#codexSlots.push(registerCodexSlotProvider({ llm: owner.llm, provider: route, displayName, models }))
+            this.#codexSlots.push(registerCodexSlotProvider({
+              llm: owner.llm,
+              provider: route,
+              displayName,
+              models,
+              overrides: async () => (await this.bridge.modelOverrides(route)).overrides,
+            }))
           }
         } catch (error) {
           if (active) console.error(`[dsh-app ChatGPT slots] initialization failed: ${error?.message ?? error}`)
@@ -336,6 +353,18 @@ export default class AppAuth extends TypertRemoteService {
 
   signOut(provider) {
     return this.bridge.signOut(provider)
+  }
+
+  modelOverrides(provider) {
+    return this.bridge.modelOverrides(provider)
+  }
+
+  setModelOverride(provider, model, override) {
+    return this.bridge.setModelOverride(provider, model, override)
+  }
+
+  clearModelOverride(provider, model) {
+    return this.bridge.clearModelOverride(provider, model)
   }
 }
 

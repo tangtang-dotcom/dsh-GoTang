@@ -44,17 +44,18 @@ function reasoningProfile(model) {
   return { efforts, ...(defaultEffort ? { defaultEffort } : {}) }
 }
 
-function dshModel(provider, model) {
+function dshModel(provider, model, override) {
   if (!model) return undefined
   const reasoning = reasoningProfile(model)
+  const contextWindow = override?.contextWindow ?? model.contextWindow
   return {
     provider,
     id: model.id,
     name: model.name ?? model.id,
     inputModalities: [...model.input],
     ...(reasoning ? { reasoning } : {}),
-    ...(Number.isSafeInteger(model.contextWindow) && model.contextWindow > 0
-      ? { context: { contextWindow: model.contextWindow } }
+    ...(Number.isSafeInteger(contextWindow) && contextWindow > 0
+      ? { context: { contextWindow } }
       : {}),
   }
 }
@@ -109,7 +110,7 @@ function signInError(error) {
   return new LlmError('ChatGPT sign-in for this account is required.', 'SIWC_SIGN_IN_REQUIRED')
 }
 
-export function registerCodexSlotProvider({ llm, provider, displayName, models }) {
+export function registerCodexSlotProvider({ llm, provider, displayName, models, overrides = async () => ({}) }) {
   const retryPolicy = resolveRetryPolicy({ mode: 'normal', maxRetries: 0 }, provider)
 
   class CodexSlotAdapter extends LlmAdapter {
@@ -118,12 +119,14 @@ export function registerCodexSlotProvider({ llm, provider, displayName, models }
 
     async listModels(_provider, signal) {
       signal?.throwIfAborted()
-      return models.getModels(provider).map((model) => dshModel(provider, model)).filter(Boolean)
+      const applied = await overrides()
+      return models.getModels(provider).map((model) => dshModel(provider, model, applied[model.id])).filter(Boolean)
     }
 
     async resolveModel(_provider, id, signal) {
       signal?.throwIfAborted()
-      return dshModel(provider, models.getModel(provider, id)) ?? { provider, id, name: id, inputModalities: ['text'] }
+      const applied = await overrides()
+      return dshModel(provider, models.getModel(provider, id), applied[id]) ?? { provider, id, name: id, inputModalities: ['text'] }
     }
 
     async prepareCall(_provider, id, signal) {

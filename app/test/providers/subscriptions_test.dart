@@ -347,6 +347,37 @@ void main() {
       expect(profileReads, 0);
     });
 
+    testWidgets('an extra ChatGPT account shows the override its bridge route holds', (tester) async {
+      final bridge = FakeSubscriptionBackend(
+        statuses: const [SubscriptionStatus(subscription: Subscription.chatgpt2, signedIn: true)],
+      )..overrides['openai-codex-2'] = {
+          'gpt-5.1': const ModelOverride(contextWindow: 65536),
+        };
+      await _pump(tester, const ProvidersPage(), [
+        ...providerOverrides(FakeProviderBackend(), subscriptions: bridge),
+        operatingSystemProvider.overrideWithValue('android'),
+        modelCatalogProvider.overrideWith(
+          (ref) async => const ModelCatalog(
+            defaultSelection: null,
+            routableProviders: ['openai-codex-2'],
+            groups: [
+              ProviderGroup('openai-codex-2', 'ChatGPT 2', [
+                ModelInfo(provider: 'openai-codex-2', id: 'gpt-5.1', name: 'gpt-5.1'),
+              ]),
+            ],
+            failures: [],
+          ),
+        ),
+      ]);
+      await tester.tap(find.text('ChatGPT 2'));
+      await settle(tester);
+      final row = tester.widget<ListPageRow>(find.widgetWithText(ListPageRow, 'gpt-5.1'));
+      // The route has no settings profile, yet the row reads and edits the
+      // context override the bridge keeps for it.
+      expect(row.value, isNotNull);
+      expect(row.onTap, isNotNull);
+    });
+
     testWidgets('a disabled plan stays signed in and unconfirmed revocation refreshes to signed out', (tester) async {
       final bridge = _UnconfirmedRevocationBridge();
       await _pump(tester, const ProvidersPage(), [

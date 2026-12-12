@@ -64,6 +64,13 @@ abstract class SubscriptionBackend {
   Future<void> cancel(String attemptId);
 
   Future<void> signOut(Subscription subscription);
+
+  /// Overrides a bridge-owned route keeps itself (the extra ChatGPT accounts).
+  Future<Map<String, ModelOverride>> modelOverrides(Subscription subscription);
+
+  Future<void> setModelOverride(Subscription subscription, String modelId, ModelOverride override);
+
+  Future<void> clearModelOverride(Subscription subscription, String modelId);
 }
 
 class ClientSubscriptionBackend implements SubscriptionBackend {
@@ -89,6 +96,18 @@ class ClientSubscriptionBackend implements SubscriptionBackend {
 
   @override
   Future<void> signOut(Subscription subscription) => client.signOut(subscription);
+
+  @override
+  Future<Map<String, ModelOverride>> modelOverrides(Subscription subscription) =>
+      client.subscriptionModelOverrides(subscription);
+
+  @override
+  Future<void> setModelOverride(Subscription subscription, String modelId, ModelOverride override) =>
+      client.setSubscriptionModelOverride(subscription, modelId, override);
+
+  @override
+  Future<void> clearModelOverride(Subscription subscription, String modelId) =>
+      client.clearSubscriptionModelOverride(subscription, modelId);
 }
 
 /// The active engine's sign-in bridge; null while not connected.
@@ -193,11 +212,14 @@ final subscriptionProfileProvider = FutureProvider.autoDispose.family<ProviderPr
   // An extra ChatGPT account serves its own route without a settings profile:
   // the provider comes from the engine's bridge, not from llm-pi-ai settings.
   // The usage sheet still needs the route to know it is a subscription.
-  return switch (subscription) {
-    Subscription.chatgpt2 || Subscription.chatgpt3 || Subscription.chatgpt4 =>
-      ProviderProfile(route: subscription.wire, displayName: subscriptionLabel(subscription)),
-    _ => null,
-  };
+  if (subscription.isExtraChatgpt) {
+    return ProviderProfile(
+      route: subscription.wire,
+      displayName: subscriptionLabel(subscription),
+      modelOverrides: await backend.modelOverrides(subscription),
+    );
+  }
+  return null;
 });
 
 /// One sign-in attempt, polled about once a second while its sheet is open.
