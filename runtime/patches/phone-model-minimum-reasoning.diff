@@ -47,7 +47,7 @@
 +++ b/node_modules/@earendil-works/pi-ai/dist/api/anthropic-messages.lazy.js
 @@ -1,2 +1,41 @@
  import { lazyApi } from "./lazy.js";
-+export usesAdaptiveThinking(model) {
++export function usesAdaptiveThinking(model) {
 +    if (model.compat?.forceAdaptiveThinking !== undefined) {
 +        return model.compat.forceAdaptiveThinking === true;
 +    }
@@ -70,7 +70,7 @@
 + * Note: effort "max" is available on all adaptive-thinking Claude models, while native
 + * "xhigh" is only available on Opus 4.7/4.8, Sonnet 5, and Fable 5.
 + */
-+export mapThinkingLevelToEffort(model, level) {
++export function mapThinkingLevelToEffort(model, level) {
 +    const mapped = level ? model.thinkingLevelMap?.[level] : undefined;
 +    if (typeof mapped === "string")
 +        return mapped;

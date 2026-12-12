@@ -960,7 +960,7 @@
         },
         "node_modules/@earendil-works/pi-ai/dist/api/anthropic-messages.lazy.js": {
           "before": "435cd81bb3dbcabe26c46126f93feace445f4991f47aa07cfd0be22a5c74bb70",
-          "after": "9543792a8d3f187893bab1135db5eca5bf1320863626c71926134f31678ec925"
+          "after": "0344be3c26ca55bff495cd1b12fcb6388830f3ec99b1793a80e4a6064b35a284"
         },
         "node_modules/@earendil-works/pi-ai/dist/api/anthropic-messages.lazy.d.ts": {
           "before": "d81a9c0d665f89a444e3cc5a894b8c9b27bb170bc838b81eada8eeaca9a9a1b9",
