@@ -172,8 +172,11 @@ function jwtClaims(token) {
  * Who is signed in, when the grant says. A ChatGPT access token is a JWT whose
  * claims carry the email and plan; a Claude token is opaque.
  */
+/** The main ChatGPT route and the extra accounts (`openai-codex-2` …). */
+const CODEX_ROUTE = /^openai-codex(-\d+)?$/
+
 export function accountOf(provider, payload) {
-  if (provider !== 'openai-codex' || !isObject(payload)) return undefined
+  if (!CODEX_ROUTE.test(provider) || !isObject(payload)) return undefined
   const claims = jwtClaims(payload.access)
   if (!claims) return undefined
   const profile = claims['https://api.openai.com/profile']

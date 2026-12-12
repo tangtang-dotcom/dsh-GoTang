@@ -590,6 +590,33 @@ test('accountOf: email, then plan, never for an opaque token', () => {
   assert.equal(accountOf('anthropic', { access: CODEX_TOKEN }), undefined)
 })
 
+test('accountOf: an extra ChatGPT account names its own email', () => {
+  // The slot routes are the same Codex grant shape, one per account.
+  for (const route of ['openai-codex-2', 'openai-codex-3', 'openai-codex-4']) {
+    assert.equal(accountOf(route, { access: CODEX_TOKEN }), 'tester@example.invalid')
+  }
+  assert.equal(
+    accountOf('openai-codex-2', { access: fakeCodexToken({ 'https://api.openai.com/auth': { chatgpt_plan_type: 'plus' } }) }),
+    'ChatGPT Plus',
+  )
+  assert.equal(accountOf('openai-codex-2', { access: 'not-a-jwt' }), undefined)
+  // A lookalike that is not a Codex route stays unknown.
+  assert.equal(accountOf('openai-codex-two', { access: CODEX_TOKEN }), undefined)
+})
+
+test('list names each signed-in route, and slots never borrow the main account', async () => {
+  const { bridge, credentials } = setup()
+  credentials.records.set('llm-pi-ai/openai-codex', { kind: 'grant', payload: { access: CODEX_TOKEN, refresh: 'r', expires: Date.now() + 3600e3 } })
+  const other = fakeCodexToken({ 'https://api.openai.com/profile': { email: 'second@example.com' } })
+  credentials.records.set('llm-pi-ai/openai-codex-2', { kind: 'grant', payload: { access: other, refresh: 'r', expires: Date.now() + 3600e3 } })
+
+  const { providers } = await bridge.list()
+  const byId = Object.fromEntries(providers.map((entry) => [entry.id, entry]))
+  assert.equal(byId['openai-codex'].account, 'tester@example.invalid')
+  assert.equal(byId['openai-codex-2'].account, 'second@example.com')
+  assert.equal(byId['openai-codex-3'].signedIn, false)
+})
+
 test('dispose withdraws live attempts', async () => {
   const { bridge, authorization } = setup()
   authorization.register('llm-pi-ai/openai-codex', browserLogin({ provider: 'openai-codex', callback: new Promise(() => {}) }).run)
