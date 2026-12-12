@@ -188,7 +188,16 @@ final subscriptionProfileProvider = FutureProvider.autoDispose.family<ProviderPr
   final sub = backend.changes.listen((_) => ref.invalidateSelf());
   ref.onDispose(() => unawaited(sub.cancel()));
   final settings = await backend.read();
-  return settings?.byRoute(subscription.wire);
+  final declared = settings?.byRoute(subscription.wire);
+  if (declared != null) return declared;
+  // An extra ChatGPT account serves its own route without a settings profile:
+  // the provider comes from the engine's bridge, not from llm-pi-ai settings.
+  // The usage sheet still needs the route to know it is a subscription.
+  return switch (subscription) {
+    Subscription.chatgpt2 || Subscription.chatgpt3 || Subscription.chatgpt4 =>
+      ProviderProfile(route: subscription.wire, displayName: subscriptionLabel(subscription)),
+    _ => null,
+  };
 });
 
 /// One sign-in attempt, polled about once a second while its sheet is open.
