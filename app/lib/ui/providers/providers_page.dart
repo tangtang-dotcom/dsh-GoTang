@@ -58,7 +58,7 @@ class ProvidersPage extends ConsumerWidget {
       for (final status in official)
         if (status.signedIn &&
             status.signOutPending != true &&
-            status.planEnabled &&
+            status.planEnabled == true &&
             _officialModelsReady(catalog, status.subscription))
           status.subscription,
     };
