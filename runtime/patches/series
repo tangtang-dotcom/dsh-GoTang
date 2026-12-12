@@ -200,6 +200,7 @@ piai-usage-evidence.diff
 piai-tool-call-id.diff
 piai-bedrock-usage-evidence.diff
 empty-tool-name-replay.diff
+piai-codex-newer-models.diff
 piai-dashscope-system-role.diff
 piai-google-tool-signature.diff
 piai-gemini-completed-disconnect.diff

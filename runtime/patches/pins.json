@@ -1,5 +1,13 @@
 {
   "patches": {
+    "piai-codex-newer-models.diff": {
+      "0.2.2-rc.1": {
+        "node_modules/@earendil-works/pi-ai/dist/providers/data/openai-codex.json": {
+          "after": "2fd137b321a3f0bc1651983f71d5da138c9a4947cae95ecf303983f503a3bca9",
+          "before": "dd30453068f310317abf35d9adc6d841339a1351f0c6925a6aff45d975e0257c"
+        }
+      }
+    },
     "attachment-direct-boundary.diff": {
       "0.2.2-rc.1": {
         "node_modules/@deepseek-ai/dsh-attachment-local/lib/index.js": {
@@ -3487,6 +3495,7 @@
       "piai-tool-call-id.diff",
       "piai-bedrock-usage-evidence.diff",
       "empty-tool-name-replay.diff",
+      "piai-codex-newer-models.diff",
       "piai-dashscope-system-role.diff",
       "piai-google-tool-signature.diff",
       "piai-gemini-completed-disconnect.diff",
@@ -3742,6 +3751,7 @@
       "piai-tool-call-id.diff",
       "piai-bedrock-usage-evidence.diff",
       "empty-tool-name-replay.diff",
+      "piai-codex-newer-models.diff",
       "piai-dashscope-system-role.diff",
       "piai-google-tool-signature.diff",
       "piai-gemini-completed-disconnect.diff",
