@@ -1,6 +1,6 @@
 --- a/node_modules/@earendil-works/pi-ai/dist/api/openai-completions.js
 +++ b/node_modules/@earendil-works/pi-ai/dist/api/openai-completions.js
-@@ -427,6 +427,9 @@
+@@ -380,6 +380,9 @@
                      if (choice?.delta?.tool_calls) {
                          for (const toolCall of choice.delta.tool_calls) {
                              const { block, state } = ensureToolCallBlock(toolCall);
@@ -10,7 +10,7 @@
                              if (!block.id && toolCall.id) {
                                  block.id = toolCall.id;
                                  toolCallBlocksById.set(toolCall.id, block);
-@@ -1024,6 +1027,9 @@
+@@ -970,6 +973,9 @@
                      return {
                          id: tc.id,
                          type: "function",
@@ -20,15 +20,15 @@
                          function: {
                              name: tc.name,
                              arguments: JSON.stringify(tc.arguments),
-@@ -1280,6 +1286,7 @@
-     const isOpenRouterDeveloperRoleModel = isOpenRouter && (model.id.startsWith("anthropic/") || model.id.startsWith("openai/"));
+@@ -1244,6 +1250,7 @@
+     const isOpenAI = provider === "openai" || baseUrl.includes("api.openai.com");
      const cacheControlFormat = provider === "openrouter" && model.id.startsWith("anthropic/") ? "anthropic" : undefined;
      return {
 +        googleToolSignatures: isGoogleOpenAI,
          supportsStore: !isNonStandard && !isGoogleOpenAI && !isMistralNative,
-         supportsDeveloperRole: !isDashScopeOpenAI && (isOpenRouterDeveloperRoleModel || (!isNonStandard && !isOpenRouter)),
+         supportsDeveloperRole: isOpenAI,
          supportsReasoningEffort: !isGrok && !isZai && !isMoonshot && !isTogether && !isCloudflareAiGateway && !isNvidia && !isAntLing,
-@@ -1332,6 +1339,7 @@
+@@ -1296,6 +1303,7 @@
      if (!model.compat)
          return detected;
      return {

@@ -1,14 +1,14 @@
 --- a/node_modules/@earendil-works/pi-ai/dist/api/openai-completions.js
 +++ b/node_modules/@earendil-works/pi-ai/dist/api/openai-completions.js
-@@ -14,6 +14,7 @@
+@@ -15,6 +15,7 @@
  import { getDeclaredTools, resolveTranscript, resolveTranscriptTools, } from "../utils/transcript.js";
  import { appendGrammarToolInputJsonDelta, closeGrammarToolInputJson, createGrammarToolInputProperties, getGrammarToolInput, getJsonSchemaToolParameters, resolveGrammarConstrainedSampling, resolveJsonSchemaStrictSampling, } from "./constrained-sampling.js";
  import { buildCopilotDynamicHeaders, hasCopilotVisionInput } from "./github-copilot-headers.js";
 +import { cumulativeOpenAIUsage } from "./openai-responses-shared.js";
+ import { appendOpenAIReasoningDetail, decodeLegacyToolCallReasoningDetail, decodeThinkingSignature, encodeThinkingSignature, OPENAI_COMPLETIONS_REASONING_FIELDS, parseOpenAIReasoningDetail, } from "./openai-completions-reasoning.js";
  import { clampOpenAIPromptCacheKey } from "./openai-prompt-cache.js";
  import { buildBaseOptions, clampThinkingBudgetToAnswerRoom, resolveSamplingParams, thinkingBudgetForLevel, } from "./simple-options.js";
- import { transformMessages } from "./transform-messages.js";
-@@ -336,6 +337,7 @@
+@@ -280,6 +281,7 @@
                  }
                  return { block, state };
              };
@@ -16,7 +16,7 @@
              for await (const chunk of openaiStream) {
                  await options?.onProviderStreamEvent?.(chunk, model);
                  if (!chunk || typeof chunk !== "object")
-@@ -346,17 +348,13 @@
+@@ -290,17 +292,13 @@
                  if (typeof chunk.model === "string" && chunk.model.length > 0 && chunk.model !== model.id) {
                      output.responseModel ||= chunk.model;
                  }
@@ -35,12 +35,12 @@
 -                if (!chunk.usage && choice.usage) {
 -                    output.usage = parseChunkUsage(choice.usage, model);
 -                }
-                 if (choice.finish_reason) {
-                     output.rawStopReason = choice.finish_reason;
-                     const finishReasonResult = mapStopReason(choice.finish_reason);
+                 if (isOpenRouter) {
+                     nativeFinishReason = readOpenRouterNativeFinishReason(choice) ?? nativeFinishReason;
+                 }
 --- a/node_modules/@earendil-works/pi-ai/dist/api/openai-responses-shared.js
 +++ b/node_modules/@earendil-works/pi-ai/dist/api/openai-responses-shared.js
-@@ -9,6 +9,39 @@
+@@ -10,6 +10,39 @@
  // =============================================================================
  // Utilities
  // =============================================================================
@@ -80,7 +80,7 @@
  function encodeTextSignatureV1(id, phase) {
      const payload = { v: 1, id };
      if (phase)
-@@ -385,6 +418,7 @@
+@@ -411,6 +444,7 @@
          return item;
  }
  export async function processResponsesStream(openaiStream, output, stream, model, options) {
@@ -88,7 +88,7 @@
      let sawTerminalResponseEvent = false;
      let snapshotOnly = model.api === "openai-responses";
      let snapshotId, lastSequence;
-@@ -519,18 +553,19 @@
+@@ -546,18 +580,19 @@
          if (response?.id) {
              output.responseId = response.id;
          }
@@ -114,13 +114,13 @@
                  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
              };
          }
-@@ -577,6 +612,9 @@
+@@ -603,6 +638,9 @@
+                 if (event.sequence_number != null) lastSequence = event.sequence_number;
                  if (completed) finalText = completedTextItem(response);
              }
-         }
++        }
 +        if (event.type === "response.created" || event.type === "response.in_progress") {
 +            observeUsage(event.response.id, event.response.usage);
-+        }
+         }
          if (event.type === "response.created") {
              output.responseId = event.response.id;
-         }

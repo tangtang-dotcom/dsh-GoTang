@@ -1,15 +1,20 @@
+--- a/node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js
+@@ -1672,7 +1672,10 @@
+ 				kind: "error",
+ 				failure: {
+ 					message: text,
+-					code: classifyPiAiError(text)
++					code: classifyPiAiError(text),
++					...(message[Symbol.for("dsh-go.initialAnthropicRejection")] === undefined ? {} : {
++						[Symbol.for("dsh-go.initialAnthropicRejection")]: message[Symbol.for("dsh-go.initialAnthropicRejection")]
++					})
+ 				}
+ 			};
+ 		}
 --- a/node_modules/@earendil-works/pi-ai/dist/api/anthropic-messages.js
 +++ b/node_modules/@earendil-works/pi-ai/dist/api/anthropic-messages.js
-@@ -342,6 +342,8 @@
-         }
-         const trailingEvent = flushSseEvent(state);
-         if (trailingEvent) {
-+            // Preserve the parser's EOF behavior; a pending block has no SSE dispatch boundary.
-+            trailingEvent.incomplete = true;
-             yield trailingEvent;
-         }
-     }
-@@ -349,13 +351,37 @@
+@@ -428,13 +428,37 @@
          reader.releaseLock();
      }
  }
@@ -48,7 +53,7 @@
          if (sse.event === "error") {
              throw new Error(sse.data);
          }
-@@ -487,7 +513,9 @@
+@@ -588,7 +612,9 @@
                  const open = openBlocks.get(anthropicIndex);
                  return open === undefined ? undefined : { ...open, block: output.content[open.contentIndex] };
              };
@@ -59,17 +64,15 @@
                  await options?.onProviderStreamEvent?.(event, model);
                  if (event.type === "message_start") {
                      output.responseId = event.message.id;
---- a/node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js
-+++ b/node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js
-@@ -1672,7 +1672,10 @@
- 				kind: "error",
- 				failure: {
- 					message: text,
--					code: classifyPiAiError(text)
-+					code: classifyPiAiError(text),
-+					...(message[Symbol.for("dsh-go.initialAnthropicRejection")] === undefined ? {} : {
-+						[Symbol.for("dsh-go.initialAnthropicRejection")]: message[Symbol.for("dsh-go.initialAnthropicRejection")]
-+					})
- 				}
- 			};
- 		}
+--- a/node_modules/@earendil-works/pi-ai/dist/utils/sse.js
++++ b/node_modules/@earendil-works/pi-ai/dist/utils/sse.js
+@@ -25,7 +25,8 @@
+         this.skipLeadingLf = false;
+         const last = this.flush();
+         if (last)
+-            events.push(last);
++            // The stream ended without a blank line, so this event has no dispatch boundary.
++            events.push({ ...last, incomplete: true });
+         return events;
+     }
+     decodeText(text) {

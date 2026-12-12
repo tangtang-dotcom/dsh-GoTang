@@ -1,6 +1,6 @@
 --- a/node_modules/@google/genai/dist/node/index.mjs
 +++ b/node_modules/@google/genai/dist/node/index.mjs
-@@ -13510,6 +13510,8 @@
+@@ -23850,6 +23850,8 @@
   * WARNING: This is an internal API and may change without notice. Direct usage
   * is not supported and may break your application.
   */
@@ -8,8 +8,8 @@
 +const socketDisconnectsBetweenEvents = new WeakSet();
  class ApiClient {
      constructor(opts) {
-         var _a, _b, _c;
-@@ -13787,10 +13789,22 @@
+         var _a, _b, _c, _d;
+@@ -24173,10 +24175,22 @@
              }
              try {
                  let buffer = '';
@@ -33,22 +33,23 @@
                      if (done) {
                          if (buffer.trim().length > 0) {
                              throw new Error('Incomplete JSON segment at the end');
-@@ -13856,6 +13870,8 @@
+@@ -24222,6 +24236,9 @@
                              catch (e) {
                                  throw new Error(`exception parsing stream chunk ${processedChunkString}. ${e}`);
                              }
-+                        } else if (trimmedEvent && !trimmedEvent.split(/\r\n|\r|\n/).every(line => line.startsWith(':'))) {
++                        }
++                        else if (trimmedEvent && !trimmedEvent.split(/\r\n|\r|\n/).every(line => line.startsWith(':'))) {
 +                            unrecognizedEvent = true;
                          }
                      }
                  }
-@@ -15767,6 +15783,49 @@
+@@ -26873,6 +26890,49 @@
      }
      async generateContentStreamInternal(params) {
          var _a, _b, _c, _d;
 +        // A STOP ends candidate tokens. Keep consuming later usage snapshots. Read
 +        // the original packet before conversion, which omits provider extensions.
-+        let plain = shouldDisableAfc(params.config), id, hasText = false, stopped = false;
++        let plain = shouldDisableAfc(params), id, hasText = false, stopped = false;
 +        function observe(packet) {
 +            if (!plain) return;
 +            if (!packet || packet.error != null || packet.promptFeedback?.blockReason ||
@@ -92,7 +93,7 @@
          let response;
          let path = '';
          let queryParams = {};
-@@ -15793,7 +15852,9 @@
+@@ -26899,7 +26959,9 @@
                              _c = apiResponse_1_1.value;
                              _d = false;
                              const chunk = _c;
@@ -103,16 +104,16 @@
                              resp['sdkHttpResponse'] = {
                                  headers: chunk.headers,
                              };
-@@ -15802,7 +15863,7 @@
+@@ -26908,7 +26970,7 @@
                              yield yield __await(typedResp);
                          }
                      }
--                    catch (e_2_1) { e_2 = { error: e_2_1 }; }
-+                    catch (e_2_1) { if (!completedBeforeDisconnect(e_2_1)) e_2 = { error: e_2_1 }; }
+-                    catch (e_3_1) { e_3 = { error: e_3_1 }; }
++                    catch (e_3_1) { if (!completedBeforeDisconnect(e_3_1)) e_3 = { error: e_3_1 }; }
                      finally {
                          try {
                              if (!_d && !_a && (_b = apiResponse_1.return)) yield __await(_b.call(apiResponse_1));
-@@ -15835,7 +15896,9 @@
+@@ -26941,7 +27003,9 @@
                              _c = apiResponse_2_1.value;
                              _d = false;
                              const chunk = _c;
@@ -123,12 +124,12 @@
                              resp['sdkHttpResponse'] = {
                                  headers: chunk.headers,
                              };
-@@ -15844,7 +15907,7 @@
+@@ -26950,7 +27014,7 @@
                              yield yield __await(typedResp);
                          }
                      }
--                    catch (e_3_1) { e_3 = { error: e_3_1 }; }
-+                    catch (e_3_1) { if (!completedBeforeDisconnect(e_3_1)) e_3 = { error: e_3_1 }; }
+-                    catch (e_4_1) { e_4 = { error: e_4_1 }; }
++                    catch (e_4_1) { if (!completedBeforeDisconnect(e_4_1)) e_4 = { error: e_4_1 }; }
                      finally {
                          try {
                              if (!_d && !_a && (_b = apiResponse_2.return)) yield __await(_b.call(apiResponse_2));

@@ -200,8 +200,6 @@ piai-usage-evidence.diff
 piai-tool-call-id.diff
 piai-bedrock-usage-evidence.diff
 empty-tool-name-replay.diff
-piai-codex-newer-models.diff
-piai-dashscope-system-role.diff
 piai-google-tool-signature.diff
 piai-gemini-completed-disconnect.diff
 companion-phone-memory-request.diff
@@ -240,7 +238,6 @@ companion-screen-lines-rpc.diff
 phone-task-call-run-id.diff
 phone-model-minimum-reasoning.diff
 companion-screen-empty-piai.diff
-piai-anthropic-split-crlf.diff
 phone-task-dispatch-seq.diff
 companion-screen-detail.diff
 companion-screen-line-checkpoint.diff
