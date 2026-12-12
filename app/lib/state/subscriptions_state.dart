@@ -213,10 +213,12 @@ final subscriptionProfileProvider = FutureProvider.autoDispose.family<ProviderPr
   // the provider comes from the engine's bridge, not from llm-pi-ai settings.
   // The usage sheet still needs the route to know it is a subscription.
   if (subscription.isExtraChatgpt) {
+    final bridge = ref.watch(subscriptionBackendProvider);
+    if (bridge == null) return null;
     return ProviderProfile(
       route: subscription.wire,
       displayName: subscriptionLabel(subscription),
-      modelOverrides: await backend.modelOverrides(subscription),
+      modelOverrides: await bridge.modelOverrides(subscription),
     );
   }
   return null;

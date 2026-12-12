@@ -43,6 +43,10 @@ enum Subscription {
   /// The provider id used by both appAuth and the model catalog.
   final String wire;
 
+  /// The extra ChatGPT accounts: pi-ai's Codex protocol through a route the
+  /// bridge owns, each with its own grant.
+  bool get isExtraChatgpt => this == chatgpt2 || this == chatgpt3 || this == chatgpt4;
+
   static Subscription? fromWire(String? wire) {
     for (final s in values) {
       if (s.wire == wire) return s;
