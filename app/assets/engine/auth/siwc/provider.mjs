@@ -26,12 +26,12 @@ const [
 ])
 const { _iterSSEMessages } = hostRequire('openai/streaming')
 
-const PROVIDER = 'openai-siwc'
+/** The first official slot; a second one registers as 'openai-siwc-2'. */
+export const DEFAULT_SIWC_PROVIDER = 'openai-siwc'
 const BASE_URL = 'https://api.openai.com/v1'
 const API = 'openai-responses'
 // Let the combined catalog report this provider's failure without blocking other routes.
 const MODEL_CATALOG_TIMEOUT_MS = 5_000
-const RETRY_POLICY = resolveRetryPolicy({ mode: 'normal', maxRetries: 0 }, PROVIDER)
 const ITEM_TYPES = new Set(['message', 'reasoning', 'function_call'])
 const LOGIN_ERRORS = new Set(['siwc_sign_in_required', 'siwc_session_expired', 'siwc_plan_permission_missing', 'siwc_access_rejected'])
 
@@ -45,11 +45,11 @@ function argumentsObject(raw) {
   throw new LlmError('A local function call has invalid JSON arguments.', 'INVALID_REQUEST')
 }
 
-async function piMessages(messages, model, scope, readImage) {
+async function piMessages(messages, model, scope, readImage, provider) {
   const transcript = []
   for (const { role, content, source, toolCallId, isError } of messages) {
     const replay = source?.replayState
-    const sameGrant = scope && source?.provider === PROVIDER && source.model === model.id &&
+    const sameGrant = scope && source?.provider === provider && source.model === model.id &&
       replay?.response?.version === 1 && replay.response.scope === scope
     const blocks = []
     for (const [index, block] of content.entries()) {
@@ -91,9 +91,9 @@ async function piMessages(messages, model, scope, readImage) {
   return transcript
 }
 
-async function responsesBody(model, options, scope, readImage) {
-  const messages = await piMessages(options.messages, model, scope, readImage)
-  const input = convertResponsesMessages(model, { messages }, new Set([PROVIDER]), {
+async function responsesBody(model, options, scope, readImage, provider) {
+  const messages = await piMessages(options.messages, model, scope, readImage, provider)
+  const input = convertResponsesMessages(model, { messages }, new Set([provider]), {
     supportsMidConvoSystemMessages: true,
   }).map((item) => {
     // Developer instructions only; no server-stored output item references.
@@ -364,7 +364,10 @@ async function* decodeResponse(response, request, model) {
   yield { type: 'finish', reason: { kind: tools.length ? 'tool-calls' : 'stop' }, ...(replayState ? { replayState } : {}) }
 }
 
-export function registerSiwcProvider({ llm, oauth, getAttachments = () => undefined, fetch = globalThis.fetch }) {
+export function registerSiwcProvider({
+  llm, oauth, provider = DEFAULT_SIWC_PROVIDER, getAttachments = () => undefined, fetch = globalThis.fetch,
+}) {
+  const retryPolicy = resolveRetryPolicy({ mode: 'normal', maxRetries: 0 }, provider)
   let account = new AbortController()
   let catalog = new AbortController()
   let catalogModels
@@ -429,8 +432,8 @@ export function registerSiwcProvider({ llm, oauth, getAttachments = () => undefi
   }
 
   class SiwcAdapter extends LlmAdapter {
-    providerInfo() { return { id: PROVIDER, name: 'OpenAI (Sign in with ChatGPT)' } }
-    providerRetryPolicy() { return RETRY_POLICY }
+    providerInfo() { return { id: provider, name: 'OpenAI (Sign in with ChatGPT)' } }
+    providerRetryPolicy() { return retryPolicy }
 
     async listModels(_provider, callerSignal) {
       const catalogSignal = catalog.signal
@@ -459,7 +462,7 @@ export function registerSiwcProvider({ llm, oauth, getAttachments = () => undefi
           const reasoning = reasoningProfile(row)
           const contextWindow = row.context_window
           listed.set(id, {
-            provider: PROVIDER, id, name, inputModalities: inputModalities(row.input_modalities),
+            provider, id, name, inputModalities: inputModalities(row.input_modalities),
             ...(reasoning ? { reasoning } : {}),
             ...(Number.isSafeInteger(contextWindow) && contextWindow > 0 ? { context: { contextWindow } } : {}),
           })
@@ -507,14 +510,14 @@ export function registerSiwcProvider({ llm, oauth, getAttachments = () => undefi
       const transport = new AbortController()
       const signal = AbortSignal.any([accountSignal, transport.signal, ...(options.signal ? [options.signal] : [])])
       // Only the fields used by pi-ai's conversion and decoding, not model limits or prices.
-      const model = { id: options.model, provider: PROVIDER, api: API, input,
+      const model = { id: options.model, provider, api: API, input,
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }
       const images = new Map()
       const readImage = async (ref) => {
         if (images.has(ref.attachmentId)) return images.get(ref.attachmentId)
         signal.throwIfAborted()
         try {
-          const target = this.imageRequestTarget(PROVIDER, model.id, ref)
+          const target = this.imageRequestTarget(provider, model.id, ref)
           const version = await getAttachments()?.readImageRequest(ref, target, signal)
           const image = { type: 'image', data: Buffer.from(version.data).toString('base64'), mimeType: version.mediaType }
           images.set(ref.attachmentId, image)
@@ -526,7 +529,7 @@ export function registerSiwcProvider({ llm, oauth, getAttachments = () => undefi
       let accessToken
       try {
         signal.throwIfAborted()
-        const { response, token, scope } = await request('/responses', signal, (scope) => responsesBody(model, options, scope, readImage))
+        const { response, token, scope } = await request('/responses', signal, (scope) => responsesBody(model, options, scope, readImage, provider))
         accessToken = token
         const contentType = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase()
         // The direct subscription route can omit this header on otherwise valid SSE.
@@ -546,7 +549,7 @@ export function registerSiwcProvider({ llm, oauth, getAttachments = () => undefi
     }
   }
 
-  const unregister = llm.registerAdapter([PROVIDER], new SiwcAdapter())
+  const unregister = llm.registerAdapter([provider], new SiwcAdapter())
   return {
     dispose() {
       if (disposed) return
@@ -565,7 +568,7 @@ export function registerSiwcProvider({ llm, oauth, getAttachments = () => undefi
         account = new AbortController()
       }
       catalogModels = undefined
-      unregister.replace([PROVIDER])
+      unregister.replace([provider])
     },
   }
 }

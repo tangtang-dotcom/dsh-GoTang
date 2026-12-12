@@ -50,15 +50,26 @@ class ProvidersPage extends ConsumerWidget {
     final legacy = [
       if (subs != null && subs.available)
         for (final status in subs.statuses)
-          if (status.subscription != Subscription.chatgptOfficial) status,
+          if (!isOfficialSubscription(status.subscription)) status,
     ];
-    final official = ref.watch(officialChatGptStatusProvider);
-    final officialReady =
-        official?.signedIn == true &&
-        official?.signOutPending != true &&
-        official?.planEnabled == true &&
-        _officialModelsReady(ref.watch(modelCatalogProvider));
-    final summary = _summary(ref, conn, snapshot, legacy, hasOfficial: official != null, officialReady: officialReady);
+    final official = ref.watch(officialChatGptStatusesProvider);
+    final catalog = ref.watch(modelCatalogProvider);
+    final readyOfficial = {
+      for (final status in official)
+        if (status.signedIn &&
+            status.signOutPending != true &&
+            status.planEnabled &&
+            _officialModelsReady(catalog, status.subscription))
+          status.subscription,
+    };
+    final summary = _summary(
+      ref,
+      conn,
+      snapshot,
+      legacy,
+      officialCount: official.length,
+      officialReady: readyOfficial.length,
+    );
     return AppPage.list(
       title: l10n.engineProvidersTitle,
       subtitle: view.readOnly && (view.value != null || snapshot != null)
@@ -68,7 +79,7 @@ class ProvidersPage extends ConsumerWidget {
           : Text(summary),
       children: [
         const NewChatDefaultsCard(),
-        _OfficialAccounts(openAi: official, openAiReady: officialReady),
+        _OfficialAccounts(official: official, ready: readyOfficial),
         if (legacy.isNotEmpty) _SubscriptionAccounts(statuses: legacy),
         if (view.value?.supported == false)
           FeatureMessage(
@@ -129,8 +140,8 @@ String? _summary(
   HostConnection? conn,
   ProvidersSnapshot? snapshot,
   List<SubscriptionStatus> legacy, {
-  required bool hasOfficial,
-  required bool officialReady,
+  required int officialCount,
+  required int officialReady,
 }) {
   if (conn == null || snapshot == null) return null;
   final remote = !conn.isLocal;
@@ -141,7 +152,7 @@ String? _summary(
     final account = ref.watch(accountProvider);
     deepSeek = account.signedIn || ref.watch(settingsProvider.select((s) => s.hasApiKey));
   }
-  final total = 1 + (hasOfficial ? 1 : 0) + legacy.length + snapshot.providers.length;
+  final total = 1 + officialCount + legacy.length + snapshot.providers.length;
   final ready = [
     deepSeek,
     officialReady,
@@ -152,10 +163,10 @@ String? _summary(
   return remote ? '${conn.label} · $counts' : counts;
 }
 
-bool _officialModelsReady(AsyncValue<ModelCatalog?> catalog) {
+bool _officialModelsReady(AsyncValue<ModelCatalog?> catalog, Subscription subscription) {
   final models = catalog.value;
   if (catalog.isLoading || catalog.hasError || models == null) return false;
-  final wire = Subscription.chatgptOfficial.wire;
+  final wire = subscription.wire;
   return models.routableProviders.contains(wire) &&
       models.groups.any((group) => group.id == wire && group.models.isNotEmpty);
 }
@@ -163,10 +174,10 @@ bool _officialModelsReady(AsyncValue<ModelCatalog?> catalog) {
 /// DeepSeek uses the app's account / API key locally and the catalog remotely.
 /// OpenAI is only added when the local bridge offers official ChatGPT sign-in.
 class _OfficialAccounts extends ConsumerWidget {
-  const _OfficialAccounts({required this.openAi, required this.openAiReady});
+  const _OfficialAccounts({required this.official, required this.ready});
 
-  final SubscriptionStatus? openAi;
-  final bool openAiReady;
+  final List<SubscriptionStatus> official;
+  final Set<Subscription> ready;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -206,7 +217,10 @@ class _OfficialAccounts extends ConsumerWidget {
       padding: const EdgeInsets.only(bottom: 24),
       child: ListPageCard(
         title: l10n.engineProvidersOfficial,
-        children: [row, if (openAi case final status?) _SubscriptionRow(status: status, ready: openAiReady)],
+        children: [
+          row,
+          for (final status in official) _SubscriptionRow(status: status, ready: ready.contains(status.subscription)),
+        ],
       ),
     );
   }
@@ -241,8 +255,10 @@ class _SubscriptionRow extends ConsumerWidget {
     final l10n = context.l10n;
     final subscription = status.subscription;
     final label = subscriptionLabel(subscription);
-    final official = subscription == Subscription.chatgptOfficial;
-    final title = official ? 'OpenAI' : label;
+    final official = isOfficialSubscription(subscription);
+    final title = official
+        ? (subscription == Subscription.chatgptOfficial2 ? 'OpenAI 2' : 'OpenAI')
+        : label;
     final subtitle = official ? l10n.engineProvidersChatGptOfficial : null;
     final leading = Monogram(title, letter: subscriptionLetter(subscription));
     final signOutPending = official && status.signOutPending;
@@ -283,7 +299,7 @@ class _SubscriptionRow extends ConsumerWidget {
           ),
         );
         if (choice == null || !context.mounted) return;
-        final current = ref.read(officialChatGptStatusProvider);
+        final current = ref.read(officialChatGptStatusProvider(subscription));
         if (current == null || current.signedIn || current.signOutPending || !current.reconnectAvailable) return;
         newAccount = choice;
       }

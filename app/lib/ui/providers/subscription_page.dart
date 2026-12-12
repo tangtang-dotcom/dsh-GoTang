@@ -38,8 +38,10 @@ class SubscriptionPage extends ConsumerStatefulWidget {
 class _SubscriptionPageState extends ConsumerState<SubscriptionPage> {
   bool _busy = false;
 
-  bool get _official => widget.subscription == Subscription.chatgptOfficial;
-  String get _label => _official ? 'OpenAI' : subscriptionLabel(widget.subscription);
+  bool get _official => isOfficialSubscription(widget.subscription);
+  String get _label => _official
+      ? (widget.subscription == Subscription.chatgptOfficial2 ? 'OpenAI 2' : 'OpenAI')
+      : subscriptionLabel(widget.subscription);
 
   Future<void> _signOut() async {
     final ok = await showAppDialog<bool>(
@@ -62,7 +64,7 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage> {
     );
     if (ok != true || !mounted) return;
     if (_official) {
-      final current = ref.read(officialChatGptStatusProvider);
+      final current = ref.read(officialChatGptStatusProvider(widget.subscription));
       if (current == null || (!current.signedIn && !current.signOutPending)) return;
     }
     final backend = ref.read(subscriptionBackendProvider);
@@ -124,7 +126,7 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage> {
     final l10n = context.l10n;
     final colors = DshColors.of(context);
     final status = _official
-        ? ref.watch(officialChatGptStatusProvider)
+        ? ref.watch(officialChatGptStatusProvider(widget.subscription))
         : ref.watch(subscriptionsProvider).value?.of(widget.subscription);
     final signOutPending = _official && (status?.signOutPending ?? false);
     final signedIn = !signOutPending && (status?.signedIn ?? false);

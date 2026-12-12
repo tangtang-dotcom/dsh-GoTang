@@ -40,6 +40,7 @@ export const PROVIDERS = Object.freeze({
   }),
 })
 
+/** The first official channel; a second slot registers as `SIWC_PROVIDER + '-2'`. */
 const SIWC_PROVIDER = 'openai-siwc'
 
 /** Owner scope of pi-ai's credential records (`credentialKey('llm-pi-ai', id)`). */
@@ -281,8 +282,8 @@ export class AuthBridge {
    */
   async usage(provider) {
     const spec = this.#spec(provider)
-    if (spec.siwc) return { provider, status: 'unsupported', windows: [] }
     const result = (status, reason) => ({ provider, status, windows: [], ...(reason ? { reason } : {}) })
+    if (spec.siwc) return await this.#usageSiwc(provider, spec.siwc, result)
     try {
       const credentials = this.#get('credentials')
       if (!credentials) return result('unavailable', 'invalid_response')
@@ -296,7 +297,11 @@ export class AuthBridge {
       const existing = this.#usageFlight.get(provider)
       if (existing?.access === access) return await existing.promise
       if (existing || this.#now() - (this.#usageLast.get(provider) ?? -Infinity) < 10000) return result('unavailable', 'rate_limited')
-      const promise = this.#queryUsage(provider, access, credentials, result)
+      const verify = async () => {
+        const latest = await credentials.readRecord(recordKeyFor(provider))
+        return latest?.kind === 'grant' && latest.payload?.access === access
+      }
+      const promise = this.#queryUsage(provider, access, verify, result)
       const flight = { access, promise }
       this.#usageFlight.set(provider, flight)
       try { return await promise } finally {
@@ -307,7 +312,34 @@ export class AuthBridge {
     }
   }
 
-  async #queryUsage(provider, access, credentials, result) {
+  /**
+   * The official grant is a plan-scoped token in the app's vault, not a pi-ai
+   * credential record. The quota endpoint still answers when the token carries
+   * the account claim; otherwise the channel reports unsupported, as before.
+   */
+  async #usageSiwc(provider, siwc, result) {
+    let access
+    try {
+      access = await siwc.oauth.token(AbortSignal.timeout(10000))
+    } catch {
+      const status = await siwc.oauth.status().catch(() => undefined)
+      return status?.signedIn === true ? result('unavailable', 'network') : result('not_signed_in')
+    }
+    const id = jwtClaims(access)?.['https://api.openai.com/auth']?.chatgpt_account_id
+    if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(id)) return result('unsupported')
+    const existing = this.#usageFlight.get(provider)
+    if (existing?.access === access) return await existing.promise
+    if (existing || this.#now() - (this.#usageLast.get(provider) ?? -Infinity) < 10000) return result('unavailable', 'rate_limited')
+    const verify = async () => (await siwc.oauth.status().catch(() => undefined))?.signedIn === true
+    const promise = this.#queryUsage(provider, access, verify, result)
+    const flight = { access, promise }
+    this.#usageFlight.set(provider, flight)
+    try { return await promise } finally {
+      if (this.#usageFlight.get(provider) === flight) this.#usageFlight.delete(provider)
+    }
+  }
+
+  async #queryUsage(provider, access, verify, result) {
     try {
       const headers = { Authorization: `Bearer ${access}`, Accept: 'application/json' }
       const url = provider === 'anthropic'
@@ -342,8 +374,7 @@ export class AuthBridge {
       let data
       try { data = JSON.parse(Buffer.concat(chunks).toString('utf8')) } catch { return result('unavailable', 'invalid_response') }
       if (!isObject(data)) return result('unavailable', 'invalid_response')
-      const latest = await credentials.readRecord(recordKeyFor(provider))
-      if (latest?.kind !== 'grant' || latest.payload?.access !== access) return result('unavailable', 'invalid_response')
+      if (!(await verify())) return result('unavailable', 'invalid_response')
       const windows = []
       const add = (id, window, percent, reset) => {
         if (!isObject(window) || typeof percent !== 'number' || !Number.isFinite(percent) || percent < 0 || percent > 100) return
@@ -368,7 +399,7 @@ export class AuthBridge {
       }
       if (!windows.length) return result('unavailable', 'invalid_response')
       const view = { provider, status: 'ok', windows }
-      if (provider === 'openai-codex' && typeof data.plan_type === 'string' && /^[a-zA-Z0-9_-]{1,40}$/.test(data.plan_type)) view.plan = data.plan_type
+      if (provider !== 'anthropic' && typeof data.plan_type === 'string' && /^[a-zA-Z0-9_-]{1,40}$/.test(data.plan_type)) view.plan = data.plan_type
       return view
     } catch {
       // Never expose upstream errors or credentials.
@@ -404,15 +435,14 @@ export class AuthBridge {
       }
       providers.push(entry)
     }
-    const siwc = this.#siwc()
-    if (siwc) {
-      const status = await siwc.oauth.status().catch((error) => ({
+    for (const [id, entry] of Object.entries(this.#siwc() ?? {})) {
+      const status = await entry.oauth.status().catch((error) => ({
         signedIn: false,
         signOutPending: error?.code === 'siwc_store_failed',
       }))
       const account = status.account?.email
       providers.push({
-        id: SIWC_PROVIDER,
+        id,
         signedIn: status.signedIn,
         planEnabled: status.planEnabled === true,
         ...(account ? { account } : {}),
@@ -528,8 +558,10 @@ export class AuthBridge {
 
   /** A detached LLM owner no longer accepts an uncommitted OpenAI sign-in. */
   withdrawOpenAiAttempt() {
-    const attempt = this.#liveByProvider.get(SIWC_PROVIDER)
-    if (attempt) this.cancel(attempt.id)
+    for (const id of Object.keys(this.#siwc() ?? {})) {
+      const attempt = this.#liveByProvider.get(id)
+      if (attempt) this.cancel(attempt.id)
+    }
   }
 
   /** Withdraws every attempt (plugin unload). */
@@ -702,11 +734,14 @@ export class AuthBridge {
     }
   }
 
+  #displayName(provider) {
+    const official = typeof provider === 'string' ? this.#siwc()?.[provider] : undefined
+    return official?.displayName ?? PROVIDERS[provider]?.displayName ?? provider
+  }
+
   #spec(provider) {
-    if (provider === SIWC_PROVIDER) {
-      const siwc = this.#siwc()
-      if (siwc) return { siwc }
-    }
+    const official = typeof provider === 'string' ? this.#siwc()?.[provider] : undefined
+    if (official) return { siwc: official, displayName: official.displayName ?? SIWC_PROVIDER }
     const spec = typeof provider === 'string' && Object.hasOwn(PROVIDERS, provider) ? PROVIDERS[provider] : undefined
     if (spec === undefined) throw new this.#RemoteError('app-auth/unknown-provider', '不支持这个登录方式', {})
     return spec
@@ -733,7 +768,7 @@ export class AuthBridge {
     const { settings, section } = this.#section()
     if (isObject(section.value?.providers?.[provider])) return false
     await settings.mutate(this.#settingsNs, [
-      { op: 'set', path: ['providers', provider], value: { displayName: PROVIDERS[provider].displayName } },
+      { op: 'set', path: ['providers', provider], value: { displayName: this.#displayName(provider) } },
     ])
     this.#log(`${provider}: route declared`)
     return true

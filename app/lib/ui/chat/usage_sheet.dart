@@ -214,8 +214,7 @@ class UsageSheet extends ConsumerWidget {
             const SizedBox(height: 16),
             if (subscription == null)
               BalanceCard(title: l10n.activityUsageBalance, margin: _margin)
-            else if (subscription != Subscription.chatgptOfficial)
-              _SubscriptionQuota(subscription: subscription, margin: _margin),
+            else _SubscriptionQuota(subscription: subscription, margin: _margin),
           ],
         ),
       ),

@@ -2,7 +2,7 @@ import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 
 import '../../../l10n/l10n.dart';
-import '../../../state/subscriptions_state.dart' show subscriptionLabel;
+import '../../../state/subscriptions_state.dart' show isOfficialSubscription, subscriptionLabel;
 import '../../common/expand_reveal.dart';
 import '../../onboarding/api_key_page.dart';
 import '../../providers/providers_page.dart';
@@ -28,7 +28,7 @@ Subscription? lapsedSubscription(LlmFailure? failure, [String text = '']) {
     if (m == null) continue;
     final subscription = Subscription.fromWire(m.group(1) ?? m.group(2));
     // These pi-ai errors must not offer the official, local-only login.
-    return subscription == Subscription.chatgptOfficial ? null : subscription;
+    return isOfficialSubscription(subscription) ? null : subscription;
   }
   return null;
 }

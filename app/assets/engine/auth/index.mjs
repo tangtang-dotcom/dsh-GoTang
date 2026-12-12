@@ -57,6 +57,16 @@ async function hostImport(specifier) {
 
 const { TypertRemoteService, Remote, RemoteError } = await hostImport('@deepseek-ai/dsh-typert-protocol')
 
+/**
+ * Two independent official ChatGPT accounts: each slot has its own vault
+ * record, catalog route and model group. Slot 0 keeps the original name, so an
+ * account signed in before slots existed is read unchanged.
+ */
+const SIWC_SLOTS = Object.freeze([
+  { provider: 'openai-siwc', slot: 0, displayName: 'ChatGPT 官方订阅' },
+  { provider: 'openai-siwc-2', slot: 1, displayName: 'ChatGPT 官方订阅 2' },
+])
+
 /** The Remote methods, by implementation name (= wire method name). */
 const REMOTE_METHODS = ['list', 'usage', 'begin', 'poll', 'answer', 'cancel', 'signOut']
 const markRemoteMethods = []
@@ -73,38 +83,52 @@ export default class AppAuth extends TypertRemoteService {
     for (const mark of markRemoteMethods) mark.call(this)
     this.bridge = new AuthBridge({ get: (name) => ctx.get(name), RemoteError, siwc: () => this.#siwc })
     ctx.effect(() => () => this.bridge.dispose(), 'appAuth: sign-in attempts')
-    // The same authorization writer survives replacement of the LLM owner.
-    let oauthReady
-    const openOAuth = async () => {
+    // The same authorization writers survive replacement of the LLM owner.
+    const oauthReady = new Map()
+    const openOAuth = async (slot) => {
       const { openSiwcStore } = await import('./siwc/store.mjs')
-      const storage = await openSiwcStore()
+      const storage = await openSiwcStore(slot)
       if (!storage) return null
       const { createSiwcOAuth } = await import('./siwc/oauth.mjs')
       return createSiwcOAuth({
         ...storage, fetch: globalThis.fetch,
-        onGrantLost: () => this.#siwc?.invalidate({ stopRequests: false }),
+        onGrantLost: () => this.#siwc?.[SIWC_SLOTS[slot]?.provider]?.invalidate({ stopRequests: false }),
       })
     }
     ctx.inject(['llm'], async (owner) => {
       let active = true
-      let registration
+      let registrations = []
       owner.effect(() => () => {
         active = false
-        if (registration && this.#siwc?.invalidate === registration.invalidate) {
-          this.#siwc = undefined
-          this.bridge.withdrawOpenAiAttempt()
-        }
-        registration?.dispose()
-      }, 'appAuth: OpenAI channel')
+        this.#siwc = undefined
+        this.bridge.withdrawOpenAiAttempt()
+        for (const registration of registrations) registration.dispose()
+        registrations = []
+      }, 'appAuth: OpenAI channels')
       try {
-        const oauth = await (oauthReady ??= openOAuth())
-        if (!oauth || !active) return
         const { registerSiwcProvider } = await import('./siwc/provider.mjs')
+        const channels = {}
+        for (const slot of SIWC_SLOTS) {
+          if (!active) return
+          const oauth = await (oauthReady.get(slot.slot) ?? oauthReady.set(slot.slot, openOAuth(slot.slot)).get(slot.slot))
+          if (!oauth) continue
+          const registration = registerSiwcProvider({
+            llm: owner.llm,
+            oauth,
+            provider: slot.provider,
+            getAttachments: () => owner.get('attachments'),
+          })
+          registrations.push(registration)
+          channels[slot.provider] = {
+            oauth,
+            invalidate: registration.invalidate,
+            displayName: slot.displayName,
+          }
+        }
         if (!active) return
-        registration = registerSiwcProvider({ llm: owner.llm, oauth, getAttachments: () => owner.get('attachments') })
-        this.#siwc = { oauth, invalidate: registration.invalidate }
+        this.#siwc = Object.keys(channels).length > 0 ? channels : undefined
       } catch {
-        if (active) console.error('[dsh-app auth] OpenAI channel initialization failed')
+        if (active) console.error('[dsh-app OpenAI channels] initialization failed')
       }
     })
   }

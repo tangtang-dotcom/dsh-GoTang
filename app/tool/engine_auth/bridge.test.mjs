@@ -183,7 +183,8 @@ function setup({ ttlMs, portFree = true, settingsBase, withSettings = true, siwc
   const bridge = new AuthBridge({
     get: (name) => services[name],
     log: (line) => logs.push(line),
-    siwc,
+    // The bridge keys capabilities by slot; these tests exercise slot 0 only.
+    siwc: siwc && (() => { const value = siwc(); return value && { 'openai-siwc': value } }),
     probePort: async () => portFree,
     ...(ttlMs === undefined ? {} : { ttlMs }),
   })
@@ -493,6 +494,9 @@ test('official OpenAI is published only with its own adapter and preserves the o
     invalidate: () => invalidations++,
     oauth: {
       status: async () => status,
+      // Not a JWT: the official grant carries no account claim here, so the
+      // quota endpoint is not asked and the channel stays unsupported.
+      token: async () => 'not-a-jwt',
       signIn: async ({ notify }) => {
         notify('https://auth.openai.com/authorize?state=private-test-state')
         await callback.promise

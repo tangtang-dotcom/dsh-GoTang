@@ -17,9 +17,14 @@ export 'package:dsh_client/dsh_client.dart' show LoginPhase, LoginStep, Subscrip
 
 /// 订阅在界面上的名字。
 String subscriptionLabel(Subscription s) => switch (s) {
-  Subscription.chatgpt || Subscription.chatgptOfficial => 'ChatGPT',
+  Subscription.chatgpt || Subscription.chatgptOfficial || Subscription.chatgptOfficial2 => 'ChatGPT',
   Subscription.claude => 'Claude',
 };
+
+/// Signed in with a ChatGPT account through the engine's own bridge, rather
+/// than a pi-ai subscription route. Both official slots behave this way.
+bool isOfficialSubscription(Subscription s) =>
+    s == Subscription.chatgptOfficial || s == Subscription.chatgptOfficial2;
 
 /// One short line for a failure of the bridge itself (not of the provider's
 /// own flow, whose `error` is shown as it comes).
@@ -123,16 +128,28 @@ final subscriptionsProvider = FutureProvider.autoDispose<SubscriptionsSnapshot?>
 });
 
 /// The official ChatGPT flow is only exposed on the local Android host, and
-/// only when that host advertises it in appAuth/list.
-final officialChatGptStatusProvider = Provider.autoDispose<SubscriptionStatus?>((ref) {
+/// only when that host advertises it in appAuth/list. A host may offer more
+/// than one slot, each holding its own account.
+final officialChatGptStatusesProvider = Provider.autoDispose<List<SubscriptionStatus>>((ref) {
   if (ref.watch(readListLiveConnectionProvider)?.isLocal != true ||
       ref.watch(operatingSystemProvider) != 'android') {
-    return null;
+    return const [];
   }
   final subscriptions = ref.watch(subscriptionsProvider);
   final snapshot = subscriptions.value;
-  if (subscriptions.isReloading || snapshot == null || !snapshot.available) return null;
-  return snapshot.of(Subscription.chatgptOfficial);
+  if (subscriptions.isReloading || snapshot == null || !snapshot.available) return const [];
+  return [for (final status in snapshot.statuses) if (isOfficialSubscription(status.subscription)) status];
+});
+
+/// One official slot's status; null when the host does not offer it.
+final officialChatGptStatusProvider = Provider.autoDispose.family<SubscriptionStatus?, Subscription>((
+  ref,
+  subscription,
+) {
+  for (final status in ref.watch(officialChatGptStatusesProvider)) {
+    if (status.subscription == subscription) return status;
+  }
+  return null;
 });
 
 /// Quota belongs to the active host and is fetched only while the sheet is open.

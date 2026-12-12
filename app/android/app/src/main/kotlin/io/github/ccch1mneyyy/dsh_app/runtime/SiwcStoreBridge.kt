@@ -95,22 +95,27 @@ internal class SiwcStoreBridge private constructor(
         val mac = Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(secret, algorithm)) }
         output.write(mac.doFinal(challenge))
         val result = try {
-            when (input.readUnsignedByte()) {
+            val op = input.readUnsignedByte()
+            // Slots keep two official ChatGPT accounts side by side; 0 is the
+            // original single-account file, so an existing sign-in survives.
+            val slot = input.readUnsignedByte()
+            require(slot in 0..MAX_SLOT) { "Invalid SIWC slot" }
+            when (op) {
                 1 -> withVault { hostId(directory) }
-                2 -> withVault { load(directory) }
+                2 -> withVault { load(directory, slot) }
                 3 -> {
                     val length = input.readInt()
                     require(length in 1..MAX_GRANT_BYTES)
                     val grant = ByteArray(length)
                     try {
                         input.readFully(grant)
-                        withVault { save(directory, grant) }
+                        withVault { save(directory, slot, grant) }
                     } finally {
                         grant.fill(0)
                     }
                     ByteArray(0)
                 }
-                4 -> { withVault { clear(directory) }; ByteArray(0) }
+                4 -> { withVault { clear(directory, slot) }; ByteArray(0) }
                 else -> throw IllegalArgumentException("Invalid SIWC operation")
             }
         } catch (_: Exception) {
@@ -144,6 +149,7 @@ internal class SiwcStoreBridge private constructor(
 }
 
 private const val MAX_GRANT_BYTES = 64 * 1024
+private const val MAX_SLOT = 1
 
 /** Accessed exclusively through SiwcStoreBridge.withVault. */
 private object SiwcVault {
@@ -155,7 +161,12 @@ private object SiwcVault {
     private const val VERSION: Byte = 1
     private const val OVERHEAD = 1 + IV_BYTES + TAG_BITS / 8
 
-    private fun grantFile(directory: File) = AtomicFile(File(directory, "openai-siwc.grant"))
+    // Slot 0 keeps the original names, so the account signed in before slots
+    // existed stays readable; each further slot gets its own file and key.
+    private fun grantFile(directory: File, slot: Int) =
+        AtomicFile(File(directory, if (slot == 0) "openai-siwc.grant" else "openai-siwc.$slot.grant"))
+
+    private fun alias(slot: Int) = if (slot == 0) ALIAS else "$ALIAS.$slot"
     private fun keyStore() = KeyStore.getInstance(KEYSTORE).apply { load(null) }
 
     fun hostId(directory: File): ByteArray {
@@ -166,21 +177,22 @@ private object SiwcVault {
         return bytes
     }
 
-    fun load(directory: File): ByteArray {
-        val envelope = read(grantFile(directory), MAX_GRANT_BYTES + OVERHEAD) ?: return ByteArray(0)
+    fun load(directory: File, slot: Int): ByteArray {
+        val envelope = read(grantFile(directory, slot), MAX_GRANT_BYTES + OVERHEAD) ?: return ByteArray(0)
         check(envelope.size > OVERHEAD && envelope[0] == VERSION)
-        val key = keyStore().getKey(ALIAS, null) as SecretKey
+        val key = keyStore().getKey(alias(slot), null) as SecretKey
         return Cipher.getInstance(CIPHER).run {
             init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, envelope, 1, IV_BYTES))
             doFinal(envelope, 1 + IV_BYTES, envelope.size - 1 - IV_BYTES)
         }
     }
 
-    fun save(directory: File, grant: ByteArray) {
-        val key = (keyStore().getKey(ALIAS, null) as SecretKey?) ?: KeyGenerator.getInstance(
+    fun save(directory: File, slot: Int, grant: ByteArray) {
+        val alias = alias(slot)
+        val key = (keyStore().getKey(alias, null) as SecretKey?) ?: KeyGenerator.getInstance(
             KeyProperties.KEY_ALGORITHM_AES, KEYSTORE,
         ).run {
-            init(KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                 .setKeySize(256)
@@ -192,13 +204,13 @@ private object SiwcVault {
             check(iv.size == IV_BYTES)
             byteArrayOf(VERSION) + iv + doFinal(grant)
         }
-        write(grantFile(directory), envelope)
+        write(grantFile(directory, slot), envelope)
     }
 
-    fun clear(directory: File) {
-        val file = grantFile(directory)
+    fun clear(directory: File, slot: Int) {
+        val file = grantFile(directory, slot)
         // Retire the key too, so stale ciphertext from this grant cannot be decrypted again.
-        keyStore().deleteEntry(ALIAS)
+        keyStore().deleteEntry(alias(slot))
         file.delete()
         check(listOf("", ".bak", ".new").all { suffix ->
             Files.notExists(File(file.baseFile.path + suffix).toPath(), LinkOption.NOFOLLOW_LINKS)

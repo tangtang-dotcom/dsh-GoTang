@@ -27,7 +27,10 @@ import 'session_api.dart';
 enum Subscription {
   chatgpt('openai-codex'),
   claude('anthropic'),
-  chatgptOfficial('openai-siwc');
+  chatgptOfficial('openai-siwc'),
+
+  /// The second official slot: an independent account, route and model group.
+  chatgptOfficial2('openai-siwc-2');
 
   const Subscription(this.wire);
 

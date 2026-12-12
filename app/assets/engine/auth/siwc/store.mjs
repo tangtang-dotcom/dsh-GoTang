@@ -6,6 +6,8 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { createConnection } from 'node:net'
 
 const MAX_GRANT_BYTES = 64 * 1024
+/** Highest storage slot the native vault serves (SiwcStoreBridge.MAX_SLOT). */
+const MAX_SLOT = 1
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}'
 const ENDPOINT = new RegExp('^(dsh-app\\.siwc\\.' + UUID + '):([0-9a-f]{64})$')
 const HOST_ID = new RegExp('^' + UUID + '$')
@@ -26,9 +28,10 @@ function storeError() {
   return Object.assign(new Error('Android SIWC secure storage failed'), { code: 'siwcStoreFailed' })
 }
 
-// challenge[32] -> HMAC-SHA256[32] -> op[1] (SAVE also length[4] BE + JSON)
-// -> status[1] + payload, terminated by the server closing the socket.
-function request(address, secret, op, payload) {
+// challenge[32] -> HMAC-SHA256[32] -> op[1] + slot[1] (SAVE also length[4] BE + JSON)
+// -> status[1] + payload, terminated by the server closing the socket. Slots
+// keep two official accounts side by side; 0 is the original single account.
+function request(address, secret, op, slot, payload) {
   const challenge = randomBytes(32)
   const expect = createHmac('sha256', secret).update(challenge).digest()
   const proof = Buffer.alloc(expect.length)
@@ -65,9 +68,10 @@ function request(address, secret, op, payload) {
         proofSize += chunk.length
         if (proofSize !== proof.length) return
         if (!timingSafeEqual(proof, expect)) return fail()
-        const header = Buffer.alloc(payload ? 5 : 1)
+        const header = Buffer.alloc(payload ? 6 : 2)
         header[0] = op
-        if (payload) header.writeUInt32BE(payload.length, 1)
+        header[1] = slot
+        if (payload) header.writeUInt32BE(payload.length, 2)
         socket.write(header)
         if (payload) {
           socket.write(payload)
@@ -92,11 +96,12 @@ function request(address, secret, op, payload) {
 
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 
-export async function openSiwcStore() {
+export async function openSiwcStore(slot = 0) {
+  if (!Number.isInteger(slot) || slot < 0 || slot > MAX_SLOT) return null
   if (process.platform !== 'linux' && process.platform !== 'android') return null
   if (!launchEndpoint) return null
   const { address, secret } = launchEndpoint
-  const call = (op, payload) => request(address, secret, op, payload)
+  const call = (op, payload) => request(address, secret, op, slot, payload)
   let hostId
   try {
     hostId = (await call(IDENTIFY)).toString('ascii')
