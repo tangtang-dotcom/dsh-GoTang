@@ -21,3 +21,24 @@ export const extraCodexFlow = (route, run) => ({
   methods: [{ id: 'oauth', label: 'Sign in with ChatGPT' }],
   run,
 })
+
+/**
+ * Restates one pi-ai prompt in the seam's vocabulary.
+ *
+ * pi-ai says `type`; the seam and the app say `kind`. Handing a raw pi-ai
+ * prompt to the app silently reads as "not a select" and turns the login-method
+ * question into a paste box, so the route never gets past it.
+ *
+ * @param prompt - what pi-ai asked.
+ */
+export const restatePrompt = (prompt) => {
+  const signal = prompt.signal === undefined ? {} : { signal: prompt.signal }
+  switch (prompt.type) {
+    case 'select':
+      return { ...signal, kind: 'select', message: prompt.message, options: prompt.options }
+    case 'secret':
+      return { ...signal, kind: 'secret', message: prompt.message, ...(prompt.placeholder === undefined ? {} : { placeholder: prompt.placeholder }) }
+    default:
+      return { ...signal, kind: 'text', message: prompt.message, ...(prompt.placeholder === undefined ? {} : { placeholder: prompt.placeholder }) }
+  }
+}

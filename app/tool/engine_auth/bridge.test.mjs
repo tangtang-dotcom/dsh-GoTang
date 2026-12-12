@@ -633,6 +633,16 @@ test('extra ChatGPT slots advertise the oauth method as method objects', async (
   assert.ok(flow.methods.some((candidate) => candidate.id === 'oauth'))
 })
 
+test('pi-ai prompts are restated in the seam vocabulary', async () => {
+  // pi-ai says `type`; the seam and the app say `kind`. A raw pi-ai select
+  // reads as "not a select" and the login-method question becomes a paste box.
+  const { restatePrompt } = await import('../../assets/engine/auth/codex-slots.mjs')
+  const select = restatePrompt({ type: 'select', message: 'pick', options: [{ id: 'browser', label: 'Browser' }] })
+  assert.deepEqual(select, { kind: 'select', message: 'pick', options: [{ id: 'browser', label: 'Browser' }] })
+  assert.deepEqual(restatePrompt({ type: 'secret', message: 'code', placeholder: 'paste' }), { kind: 'secret', message: 'code', placeholder: 'paste' })
+  assert.deepEqual(restatePrompt({ type: 'text', message: 'url' }), { kind: 'text', message: 'url' })
+})
+
 test('extra ChatGPT slots are separate accounts with separate routes', async () => {
   const { bridge, credentials, authorization, settings, logs } = setup()
   // What the plugin registers for each slot: the same login, a slot-scoped key.

@@ -29,10 +29,12 @@
 //   running DSH install instead (same file, same module instance).
 
 import { createRequire } from 'node:module'
+import { existsSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { AuthBridge } from './bridge.mjs'
-import { EXTRA_CODEX_ROUTES, extraCodexFlow } from './codex-slots.mjs'
+import { EXTRA_CODEX_ROUTES, extraCodexFlow, restatePrompt } from './codex-slots.mjs'
 
 /** Where the dsh-app rootfs installs DSH (the `dsh` shim runs this file). */
 const GUEST_DSH_BIN = '/opt/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js'
@@ -54,6 +56,29 @@ async function hostImport(specifier) {
     failures.push(`bare: ${error?.code ?? error?.message ?? error}`)
   }
   throw new Error(`dsh-app auth: cannot load ${specifier} from the DSH install (${failures.join('; ')})`)
+}
+
+/**
+ * Imports a file from the pi-ai package next to the running DSH install.
+ *
+ * pi-ai's `exports` map declares `./models` and `./providers/*` with an
+ * `import` condition only, so `require.resolve` answers
+ * ERR_PACKAGE_PATH_NOT_EXPORTED even though a plain `import` would succeed.
+ * The dir is found on disk instead and the built file is loaded by path.
+ */
+async function piAiImport(relative) {
+  const anchors = [process.argv[1], GUEST_DSH_BIN].filter((anchor) => typeof anchor === 'string' && anchor.length > 0)
+  for (const anchor of anchors) {
+    let dir = dirname(resolve(anchor))
+    for (;;) {
+      const manifest = join(dir, 'node_modules', '@earendil-works', 'pi-ai', 'package.json')
+      if (existsSync(manifest)) return import(pathToFileURL(join(dirname(manifest), 'dist', relative)).href)
+      const parent = dirname(dir)
+      if (parent === dir) break
+      dir = parent
+    }
+  }
+  throw new Error(`dsh-app auth: cannot find @earendil-works/pi-ai next to the DSH install (needed dist/${relative})`)
 }
 
 const { TypertRemoteService, Remote, RemoteError } = await hostImport('@deepseek-ai/dsh-typert-protocol')
@@ -125,15 +150,15 @@ async function loginCodexSlot(owner, session, key) {
   const credentials = owner.get('credentials')
   if (credentials === undefined) throw new Error('credentials service is absent')
   const [{ createModels }, { openaiCodexProvider }] = await Promise.all([
-    hostImport('@earendil-works/pi-ai/models'),
-    hostImport('@earendil-works/pi-ai/providers/openai-codex'),
+    piAiImport('models.js'),
+    piAiImport('providers/openai-codex.js'),
   ])
   const models = createModels({ credentials: slotCredentialStore(credentials, key) })
   models.setProvider(openaiCodexProvider())
   await models.login(CODEX_ROUTE, 'oauth', {
     signal: session.signal,
     notify: (event) => relayLogin(event, session),
-    prompt: (prompt) => session.prompt(prompt),
+    prompt: (prompt) => session.prompt(restatePrompt(prompt)),
   })
 }
 
