@@ -622,6 +622,17 @@ test('index.mjs loads the host protocol package and exposes SRC-compatible Remot
   )
 })
 
+test('extra ChatGPT slots advertise the oauth method as method objects', async () => {
+  // The seam matches `begin`'s method against `candidate.id`; a bare string
+  // array reads as "no method offered" and fails with UNKNOWN_METHOD.
+  const { EXTRA_CODEX_ROUTES, extraCodexFlow } = await import('../../assets/engine/auth/codex-slots.mjs')
+  assert.deepEqual(EXTRA_CODEX_ROUTES, ['openai-codex-2', 'openai-codex-3', 'openai-codex-4'])
+  const flow = extraCodexFlow('openai-codex-2', () => {})
+  assert.equal(flow.key, 'llm-pi-ai/openai-codex-2')
+  assert.deepEqual(flow.methods, [{ id: 'oauth', label: 'Sign in with ChatGPT' }])
+  assert.ok(flow.methods.some((candidate) => candidate.id === 'oauth'))
+})
+
 test('extra ChatGPT slots are separate accounts with separate routes', async () => {
   const { bridge, credentials, authorization, settings, logs } = setup()
   // What the plugin registers for each slot: the same login, a slot-scoped key.

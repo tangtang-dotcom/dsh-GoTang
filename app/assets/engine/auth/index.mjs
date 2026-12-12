@@ -32,6 +32,7 @@ import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 
 import { AuthBridge } from './bridge.mjs'
+import { EXTRA_CODEX_ROUTES, extraCodexFlow } from './codex-slots.mjs'
 
 /** Where the dsh-app rootfs installs DSH (the `dsh` shim runs this file). */
 const GUEST_DSH_BIN = '/opt/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js'
@@ -141,11 +142,6 @@ const SIWC_SLOTS = Object.freeze([
   { provider: 'openai-siwc-2', slot: 1, displayName: 'ChatGPT 官方订阅 2' },
 ])
 
-/**
- * Extra ChatGPT accounts. pi-ai registers a flow only for `llm-pi-ai/openai-codex`,
- * so the bridge registers the sibling ids itself, one per slot.
- */
-const EXTRA_CODEX_ROUTES = Object.freeze(['openai-codex-2', 'openai-codex-3', 'openai-codex-4'])
 
 /** The Remote methods, by implementation name (= wire method name). */
 const REMOTE_METHODS = ['list', 'usage', 'begin', 'poll', 'answer', 'cancel', 'signOut']
@@ -177,12 +173,7 @@ export default class AppAuth extends TypertRemoteService {
     }
     ctx.inject(['authorization'], (owner) => {
       for (const route of EXTRA_CODEX_ROUTES) {
-        owner.authorization.registerFlow({
-          key: `llm-pi-ai/${route}`,
-          label: `ChatGPT (${route.slice('openai-codex-'.length)})`,
-          methods: ['oauth'],
-          run: (session) => loginCodexSlot(owner, session, `llm-pi-ai/${route}`),
-        })
+        owner.authorization.registerFlow(extraCodexFlow(route, (session) => loginCodexSlot(owner, session, `llm-pi-ai/${route}`)))
       }
     })
     ctx.inject(['llm'], async (owner) => {
