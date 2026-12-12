@@ -117,6 +117,34 @@ function slotCredentialStore(credentials, key) {
   }
 }
 
+/**
+ * A pi-ai model collection for one extra slot: the Codex provider cloned onto
+ * the slot's own route id and credential record, so listing models and running
+ * a request (including token refresh) stay pi-ai's own code paths.
+ */
+async function codexSlotModels(credentials, route, displayName, key) {
+  const [
+    { createModels, createProvider }, { openAICodexResponsesApi }, { OPENAI_CODEX_MODELS },
+    { lazyOAuth }, { loadOpenAICodexOAuth },
+  ] = await Promise.all([
+    piAiImport('models.js'),
+    piAiImport('api/openai-codex-responses.lazy.js'),
+    piAiImport('providers/openai-codex.models.js'),
+    piAiImport('auth/helpers.js'),
+    piAiImport('auth/oauth/load.js'),
+  ])
+  const models = createModels({ credentials: slotCredentialStore(credentials, key) })
+  models.setProvider(createProvider({
+    id: route,
+    name: displayName,
+    baseUrl: 'https://chatgpt.com/backend-api',
+    auth: { oauth: lazyOAuth({ name: 'OpenAI (ChatGPT Plus/Pro)', isSubscription: true, load: loadOpenAICodexOAuth }) },
+    models: Object.values(OPENAI_CODEX_MODELS).map((model) => ({ ...model, provider: route })),
+    api: openAICodexResponsesApi(),
+  }))
+  return models
+}
+
 /** pi-ai login events, in the vocabulary the bridge's attempt state machine reads. */
 function relayLogin(event, session) {
   switch (event?.type) {
@@ -177,12 +205,16 @@ export default class AppAuth extends TypertRemoteService {
   // llm-pi-ai registers. settings is optional and looked up per call.
   static inject = ['credentials', 'authorization']
   #siwc
+  #codexSlots = []
+  #refreshCodex
 
   /** @param ctx - plugin context. */
   constructor(ctx) {
     super(ctx, 'appAuth')
     for (const mark of markRemoteMethods) mark.call(this)
-    this.bridge = new AuthBridge({ get: (name) => ctx.get(name), RemoteError, siwc: () => this.#siwc })
+    this.bridge = new AuthBridge({
+      get: (name) => ctx.get(name), RemoteError, siwc: () => this.#siwc, codex: () => this.#refreshCodex?.(),
+    })
     ctx.effect(() => () => this.bridge.dispose(), 'appAuth: sign-in attempts')
     // The same authorization writers survive replacement of the LLM owner.
     const oauthReady = new Map()
@@ -210,6 +242,9 @@ export default class AppAuth extends TypertRemoteService {
         this.bridge.withdrawOpenAiAttempt()
         for (const registration of registrations) registration.dispose()
         registrations = []
+        for (const registration of this.#codexSlots) registration.dispose()
+        this.#codexSlots = []
+        this.#refreshCodex = undefined
       }, 'appAuth: OpenAI channels')
       try {
         const { registerSiwcProvider } = await import('./siwc/provider.mjs')
@@ -236,6 +271,31 @@ export default class AppAuth extends TypertRemoteService {
       } catch {
         if (active) console.error('[dsh-app OpenAI channels] initialization failed')
       }
+      // Extra ChatGPT accounts: each slot serves its own route, because a
+      // settings-declared route has no models and cannot speak the Codex
+      // protocol. A slot without a grant adds no provider to the model picker.
+      this.#refreshCodex = async () => {
+        for (const registration of this.#codexSlots) registration.dispose()
+        this.#codexSlots = []
+        if (!active) return
+        const credentials = owner.get('credentials')
+        if (credentials === undefined) return
+        try {
+          const { registerCodexSlotProvider } = await import('./codex-slot-provider.mjs')
+          for (const route of EXTRA_CODEX_ROUTES) {
+            const key = `llm-pi-ai/${route}`
+            const record = await credentials.readRecord(key)
+            if (record?.kind !== 'grant' || record.payload === undefined) continue
+            const displayName = `ChatGPT ${route.slice('openai-codex-'.length)}`
+            const models = await codexSlotModels(credentials, route, displayName, key)
+            if (!active) return
+            this.#codexSlots.push(registerCodexSlotProvider({ llm: owner.llm, provider: route, displayName, models }))
+          }
+        } catch {
+          if (active) console.error('[dsh-app ChatGPT slots] initialization failed')
+        }
+      }
+      await this.#refreshCodex()
     })
   }
 

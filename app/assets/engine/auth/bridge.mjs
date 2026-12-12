@@ -249,6 +249,7 @@ export class AuthBridge {
   #settingsNs
   #fetch
   #siwc
+  #codex
   #usageFlight = new Map()
   #usageLast = new Map()
   #attempts = new Map()
@@ -266,8 +267,10 @@ export class AuthBridge {
     settingsNs = SETTINGS_NS,
     fetch = globalThis.fetch,
     siwc = () => undefined,
+    codex = () => undefined,
   }) {
     this.#get = get
+    this.#codex = codex
     this.#log = log
     this.#RemoteError = RemoteError
     this.#now = now
@@ -556,6 +559,7 @@ export class AuthBridge {
         if (record?.kind === 'grant') await credentials.deleteRecord(key)
       })
       this.#log(`${provider}: signed out`)
+      if (/^openai-codex-\d+$/.test(provider)) await this.#codex()
     } catch (error) {
       this.#log(`${provider}: sign-out failed: ${redact(error?.stack ?? error)}`)
       throw new this.#RemoteError('app-auth/sign-out-failed', ERRORS.signOut, {})
@@ -615,6 +619,7 @@ export class AuthBridge {
           // The grant is stored; list() declares the route on its next call.
           this.#log(`${provider}: declaring the route failed: ${redact(error?.message ?? error)}`)
         }
+        if (/^openai-codex-\d+$/.test(provider)) await this.#codex()
         this.#finish(attempt, 'done')
       } else {
         this.#finishWithdrawn(attempt)
@@ -772,6 +777,13 @@ export class AuthBridge {
 
   /** Declares `providers.<id>` (catalog route: only a display name) unless some route already exists. */
   async #ensureRoute(provider) {
+    // Extra ChatGPT slots are served by the plugin's own provider, not by a
+    // settings route: a declared route has no models and cannot speak Codex.
+    // An earlier build declared one, so drop it instead of offering it empty.
+    if (/^openai-codex-\d+$/.test(provider)) {
+      await this.#removeRoute(provider)
+      return false
+    }
     const { settings, section } = this.#section()
     if (isObject(section.value?.providers?.[provider])) return false
     await settings.mutate(this.#settingsNs, [
