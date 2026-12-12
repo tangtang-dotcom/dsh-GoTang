@@ -23,7 +23,7 @@ String subscriptionLabel(Subscription s) => switch (s) {
 
 /// Signed in with a ChatGPT account through the engine's own bridge, rather
 /// than a pi-ai subscription route. Both official slots behave this way.
-bool isOfficialSubscription(Subscription s) =>
+bool isOfficialSubscription(Subscription? s) =>
     s == Subscription.chatgptOfficial || s == Subscription.chatgptOfficial2;
 
 /// One short line for a failure of the bridge itself (not of the provider's

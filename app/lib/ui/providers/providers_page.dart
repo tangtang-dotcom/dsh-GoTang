@@ -68,7 +68,7 @@ class ProvidersPage extends ConsumerWidget {
       snapshot,
       legacy,
       officialCount: official.length,
-      officialReady: readyOfficial.length,
+      officialReady: official.isEmpty ? true : readyOfficial.length == official.length,
     );
     return AppPage.list(
       title: l10n.engineProvidersTitle,
