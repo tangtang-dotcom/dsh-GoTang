@@ -141,7 +141,7 @@ String? _summary(
   ProvidersSnapshot? snapshot,
   List<SubscriptionStatus> legacy, {
   required int officialCount,
-  required int officialReady,
+  required bool officialReady,
 }) {
   if (conn == null || snapshot == null) return null;
   final remote = !conn.isLocal;
