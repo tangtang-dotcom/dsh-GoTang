@@ -230,12 +230,11 @@ test('open → done: browser callback, then the route is declared and list shows
   assert.equal(credentials.records.get('llm-pi-ai/openai-codex')?.kind, 'grant')
   assert.deepEqual(settings.user, { providers: { 'openai-codex': { displayName: 'ChatGPT' } } })
 
-  assert.deepEqual(await bridge.list(), {
-    providers: [
-      { id: 'openai-codex', signedIn: true, account: 'tester@example.invalid' },
-      { id: 'anthropic', signedIn: false },
-    ],
+  const listed = (await bridge.list()).providers
+  assert.deepEqual(listed.find((entry) => entry.id === 'openai-codex'), {
+    id: 'openai-codex', signedIn: true, account: 'tester@example.invalid',
   })
+  assert.deepEqual(listed.find((entry) => entry.id === 'anthropic'), { id: 'anthropic', signedIn: false })
   assert.equal(settings.mutations.length, 1, 'list does not re-declare an existing route')
 })
 
@@ -424,12 +423,9 @@ test('signOut removes the bridge route and the grant, keeps a user API-key route
   assert.deepEqual(settings.user.providers.anthropic, { displayName: 'Anthropic', apiKeyEnv: 'ANTHROPIC_API_KEY' }, 'API-key route kept')
   assert.equal(credentials.records.get('llm-pi-ai/anthropic')?.kind, 'api-key', 'api-key record kept')
 
-  assert.deepEqual(await bridge.list(), {
-    providers: [
-      { id: 'openai-codex', signedIn: false },
-      { id: 'anthropic', signedIn: false },
-    ],
-  })
+  const listed = (await bridge.list()).providers
+  assert.deepEqual(listed.find((entry) => entry.id === 'openai-codex'), { id: 'openai-codex', signedIn: false })
+  assert.deepEqual(listed.find((entry) => entry.id === 'anthropic'), { id: 'anthropic', signedIn: false })
 })
 
 test('signOut leaves a route declared by a lower layer, cancels a live attempt, and reports failures as copy', async () => {
@@ -449,11 +445,11 @@ test('signOut leaves a route declared by a lower layer, cancels a live attempt, 
 
 test('list repairs a missing route for a stored grant and never declares one without it', async () => {
   const { bridge, credentials, settings } = setup()
-  assert.deepEqual((await bridge.list()).providers.map((p) => p.signedIn), [false, false])
+  assert.deepEqual((await bridge.list()).providers.map((p) => p.signedIn), [false, false, false, false, false])
   assert.equal(settings.mutations.length, 0)
   credentials.records.set('llm-pi-ai/anthropic', { kind: 'grant', payload: { type: 'oauth', access: 'opaque' } })
   const { providers } = await bridge.list()
-  assert.deepEqual(providers[1], { id: 'anthropic', signedIn: true })
+  assert.deepEqual(providers.find((entry) => entry.id === 'anthropic'), { id: 'anthropic', signedIn: true })
   assert.deepEqual(settings.user, { providers: { anthropic: { displayName: 'Claude' } } })
   // A user's own route for the provider is never replaced.
   settings.user.providers.anthropic = { displayName: 'Mine', apiKeyEnv: 'K' }
@@ -624,4 +620,22 @@ test('index.mjs loads the host protocol package and exposes SRC-compatible Remot
     Object.fromEntries(['list', 'usage', 'begin', 'poll', 'answer', 'cancel', 'signOut'].map((m) => [m, wireNames(m)])),
     { list: [], usage: ['provider'], begin: ['provider', 'newAccount'], poll: ['attemptId'], answer: ['attemptId', 'value'], cancel: ['attemptId'], signOut: ['provider'] },
   )
+})
+
+test('extra ChatGPT slots are separate accounts with separate routes', async () => {
+  const { bridge, credentials, authorization, settings, logs } = setup()
+  // What the plugin registers for each slot: the same login, a slot-scoped key.
+  authorization.register('llm-pi-ai/openai-codex-2', async (session) => {
+    await session.commit({ kind: 'grant', payload: { type: 'oauth', access: CODEX_TOKEN } })
+  })
+  const { attemptId } = await bridge.begin('openai-codex-2')
+  await waitFor(bridge, attemptId, (step) => step.phase === 'done')
+  assert.deepEqual(authorization.requests.at(-1), { key: 'llm-pi-ai/openai-codex-2', method: 'oauth' })
+  assert.equal(credentials.records.has('llm-pi-ai/openai-codex'), false)
+  assert.deepEqual(settings.user.providers['openai-codex-2'], { displayName: 'ChatGPT 2' })
+  const { providers } = await bridge.list()
+  assert.ok(providers.some((entry) => entry.id === 'openai-codex-2' && entry.signedIn), logs.join('\n'))
+  await bridge.signOut('openai-codex-2')
+  assert.equal(credentials.records.has('llm-pi-ai/openai-codex-2'), false)
+  assert.equal(settings.user.providers['openai-codex-2'], undefined)
 })

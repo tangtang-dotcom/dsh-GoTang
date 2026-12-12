@@ -26,6 +26,11 @@ import 'session_api.dart';
 /// A subscription the bridge can sign in to.
 enum Subscription {
   chatgpt('openai-codex'),
+
+  /// Extra ChatGPT accounts: independent grant, route and model group each.
+  chatgpt2('openai-codex-2'),
+  chatgpt3('openai-codex-3'),
+  chatgpt4('openai-codex-4'),
   claude('anthropic'),
   chatgptOfficial('openai-siwc'),
 

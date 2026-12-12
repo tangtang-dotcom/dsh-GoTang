@@ -21,7 +21,12 @@ import '../theme/theme.dart';
 
 /// A subscription's monogram letter (a plain letter, no brand mark).
 String subscriptionLetter(Subscription s) => switch (s) {
-  Subscription.chatgpt || Subscription.chatgptOfficial || Subscription.chatgptOfficial2 => 'G',
+  Subscription.chatgpt ||
+  Subscription.chatgpt2 ||
+  Subscription.chatgpt3 ||
+  Subscription.chatgpt4 ||
+  Subscription.chatgptOfficial ||
+  Subscription.chatgptOfficial2 => 'G',
   Subscription.claude => 'C',
 };
 

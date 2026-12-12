@@ -62,10 +62,90 @@ const { TypertRemoteService, Remote, RemoteError } = await hostImport('@deepseek
  * record, catalog route and model group. Slot 0 keeps the original name, so an
  * account signed in before slots existed is read unchanged.
  */
+/** pi-ai's Codex login, redirected at a slot's own credential record. */
+const CODEX_ROUTE = 'openai-codex'
+
+/**
+ * A pi-ai `CredentialStore` over one harness record: every read, write and
+ * delete it performs lands on [key], whatever provider id pi-ai passes.
+ */
+function slotCredentialStore(credentials, key) {
+  const payloadOf = (record) => (record?.kind === 'grant' ? record.payload : undefined)
+  return {
+    async read() {
+      return payloadOf(await credentials.readRecord(key))
+    },
+    async list() {
+      const payload = payloadOf(await credentials.readRecord(key))
+      return payload === undefined ? [] : [{ providerId: CODEX_ROUTE, type: payload.type ?? 'oauth' }]
+    },
+    modify(_providerId, mutate) {
+      return credentials.modifyRecord(key, async (current) => {
+        const next = await mutate(payloadOf(current))
+        return next === undefined ? undefined : { kind: 'grant', payload: next }
+      })
+    },
+    async delete() {
+      await credentials.deleteRecord(key)
+    },
+  }
+}
+
+/** pi-ai login events, in the vocabulary the bridge's attempt state machine reads. */
+function relayLogin(event, session) {
+  switch (event?.type) {
+    case 'info':
+      session.notify({ message: event.message, ...(event.links?.[0]?.url ? { url: event.links[0].url } : {}) })
+      return
+    case 'auth_url':
+      session.notify({ message: event.instructions ?? 'Open this page to continue signing in.', url: event.url })
+      return
+    case 'device_code':
+      session.notify({
+        message: 'Enter this code on the verification page to finish signing in.',
+        url: event.verificationUri,
+        code: event.userCode,
+      })
+      return
+    case 'progress':
+      session.notify({ message: event.message })
+      return
+    default:
+      session.notify({ message: 'Signing in…' })
+  }
+}
+
+/**
+ * Runs pi-ai's ChatGPT login for one extra slot. The library keys its flows by
+ * provider id, so an id of its own would have no login; this drives the same
+ * login with a credential store that writes to the slot's record instead.
+ */
+async function loginCodexSlot(owner, session, key) {
+  const credentials = owner.get('credentials')
+  if (credentials === undefined) throw new Error('credentials service is absent')
+  const [{ createModels }, { openaiCodexProvider }] = await Promise.all([
+    hostImport('@earendil-works/pi-ai/models'),
+    hostImport('@earendil-works/pi-ai/providers/openai-codex'),
+  ])
+  const models = createModels({ credentials: slotCredentialStore(credentials, key) })
+  models.setProvider(openaiCodexProvider())
+  await models.login(CODEX_ROUTE, 'oauth', {
+    signal: session.signal,
+    notify: (event) => relayLogin(event, session),
+    prompt: (prompt) => session.prompt(prompt),
+  })
+}
+
 const SIWC_SLOTS = Object.freeze([
   { provider: 'openai-siwc', slot: 0, displayName: 'ChatGPT 官方订阅' },
   { provider: 'openai-siwc-2', slot: 1, displayName: 'ChatGPT 官方订阅 2' },
 ])
+
+/**
+ * Extra ChatGPT accounts. pi-ai registers a flow only for `llm-pi-ai/openai-codex`,
+ * so the bridge registers the sibling ids itself, one per slot.
+ */
+const EXTRA_CODEX_ROUTES = Object.freeze(['openai-codex-2', 'openai-codex-3', 'openai-codex-4'])
 
 /** The Remote methods, by implementation name (= wire method name). */
 const REMOTE_METHODS = ['list', 'usage', 'begin', 'poll', 'answer', 'cancel', 'signOut']
@@ -95,6 +175,16 @@ export default class AppAuth extends TypertRemoteService {
         onGrantLost: () => this.#siwc?.[SIWC_SLOTS[slot]?.provider]?.invalidate({ stopRequests: false }),
       })
     }
+    ctx.inject(['authorization'], (owner) => {
+      for (const route of EXTRA_CODEX_ROUTES) {
+        owner.authorization.registerFlow({
+          key: `llm-pi-ai/${route}`,
+          label: `ChatGPT (${route.slice('openai-codex-'.length)})`,
+          methods: ['oauth'],
+          run: (session) => loginCodexSlot(owner, session, `llm-pi-ai/${route}`),
+        })
+      }
+    })
     ctx.inject(['llm'], async (owner) => {
       let active = true
       let registrations = []

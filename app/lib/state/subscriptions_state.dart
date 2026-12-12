@@ -18,6 +18,9 @@ export 'package:dsh_client/dsh_client.dart' show LoginPhase, LoginStep, Subscrip
 /// 订阅在界面上的名字。
 String subscriptionLabel(Subscription s) => switch (s) {
   Subscription.chatgpt || Subscription.chatgptOfficial || Subscription.chatgptOfficial2 => 'ChatGPT',
+  Subscription.chatgpt2 => 'ChatGPT 2',
+  Subscription.chatgpt3 => 'ChatGPT 3',
+  Subscription.chatgpt4 => 'ChatGPT 4',
   Subscription.claude => 'Claude',
 };
 

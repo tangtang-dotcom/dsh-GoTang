@@ -32,6 +32,13 @@ export const PROVIDERS = Object.freeze({
     // it, the login continues with the pasted redirect URL alone.
     callbackPort: 1455,
   }),
+  // Extra ChatGPT accounts: each slot is its own credential record
+  // (`llm-pi-ai/openai-codex-N`), its own catalog route and model group. The
+  // flows for these ids are registered by this plugin, using pi-ai's own
+  // Codex login against a slot-scoped credential store.
+  'openai-codex-2': Object.freeze({ displayName: 'ChatGPT 2', callbackPort: 1455 }),
+  'openai-codex-3': Object.freeze({ displayName: 'ChatGPT 3', callbackPort: 1455 }),
+  'openai-codex-4': Object.freeze({ displayName: 'ChatGPT 4', callbackPort: 1455 }),
   anthropic: Object.freeze({
     displayName: 'Claude',
     // pi-ai's Claude login prefers 53692 and falls back to any free port (the
