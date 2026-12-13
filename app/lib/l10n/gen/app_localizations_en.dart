@@ -9359,6 +9359,9 @@ class L10nEn extends L10n {
   String get engineProvidersSubscription => 'Subscriptions';
 
   @override
+  String get engineSubscriptionAddAccount => 'Add account';
+
+  @override
   String get engineProvidersCustom => 'Custom';
 
   @override

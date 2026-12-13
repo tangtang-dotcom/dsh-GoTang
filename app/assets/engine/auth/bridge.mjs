@@ -27,6 +27,8 @@ import { createServer } from 'node:net'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
+import { extraCodexOrdinal, extraCodexRoute } from './codex-slots.mjs'
+
 /** The subscriptions this bridge signs in to, keyed by pi-ai provider id (= llm-pi-ai route id). */
 export const PROVIDERS = Object.freeze({
   'openai-codex': Object.freeze({
@@ -35,13 +37,6 @@ export const PROVIDERS = Object.freeze({
     // it, the login continues with the pasted redirect URL alone.
     callbackPort: 1455,
   }),
-  // Extra ChatGPT accounts: each slot is its own credential record
-  // (`llm-pi-ai/openai-codex-N`), its own catalog route and model group. The
-  // flows for these ids are registered by this plugin, using pi-ai's own
-  // Codex login against a slot-scoped credential store.
-  'openai-codex-2': Object.freeze({ displayName: 'ChatGPT 2', callbackPort: 1455 }),
-  'openai-codex-3': Object.freeze({ displayName: 'ChatGPT 3', callbackPort: 1455 }),
-  'openai-codex-4': Object.freeze({ displayName: 'ChatGPT 4', callbackPort: 1455 }),
   anthropic: Object.freeze({
     displayName: 'Claude',
     // pi-ai's Claude login prefers 53692 and falls back to any free port (the
@@ -172,11 +167,8 @@ function jwtClaims(token) {
  * Who is signed in, when the grant says. A ChatGPT access token is a JWT whose
  * claims carry the email and plan; a Claude token is opaque.
  */
-/** The main ChatGPT route and the extra accounts (`openai-codex-2` …). */
-const CODEX_ROUTE = /^openai-codex(-\d+)?$/
-
 export function accountOf(provider, payload) {
-  if (!CODEX_ROUTE.test(provider) || !isObject(payload)) return undefined
+  if ((provider !== 'openai-codex' && extraCodexOrdinal(provider) === undefined) || !isObject(payload)) return undefined
   const claims = jwtClaims(payload.access)
   if (!claims) return undefined
   const profile = claims['https://api.openai.com/profile']
@@ -437,11 +429,15 @@ export class AuthBridge {
     }
   }
 
-  /** `appAuth/list`: available subscription channels, signed in or not. */
+  /**
+   * `appAuth/list`: the fixed subscription channels and the extra ChatGPT
+   * accounts a grant exists for, signed in or not. An account is gone once its
+   * grant is: nothing else records it.
+   */
   async list() {
     const credentials = this.#get('credentials')
     const providers = []
-    for (const id of Object.keys(PROVIDERS)) {
+    for (const id of [...Object.keys(PROVIDERS), ...(await this.#extraRoutes(credentials))]) {
       let record
       try {
         record = await credentials?.readRecord(recordKeyFor(id))
@@ -481,6 +477,48 @@ export class AuthBridge {
       })
     }
     return { providers }
+  }
+
+  /**
+   * `appAuth/addAccount`: a route for one more ChatGPT account. It takes the
+   * lowest ordinal no grant and no sign-in in flight uses, so signing in
+   * through it creates that account's own record, route and model group.
+   */
+  async addAccount() {
+    const credentials = this.#get('credentials')
+    if (typeof credentials?.listRecords !== 'function') {
+      throw new this.#RemoteError('app-auth/unavailable', ERRORS.unavailable, {})
+    }
+    const taken = new Set([...(await this.#extraRoutes(credentials)), ...this.#liveByProvider.keys()])
+    let ordinal = 2
+    while (taken.has(extraCodexRoute(ordinal))) ordinal += 1
+    return { provider: extraCodexRoute(ordinal) }
+  }
+
+  /** The extra ChatGPT accounts a credential record exists for, lowest ordinal first. */
+  extraRoutes() {
+    return this.#extraRoutes(this.#get('credentials'))
+  }
+
+  /** The extra ChatGPT accounts a credential record exists for, lowest ordinal first. */
+  async #extraRoutes(credentials) {
+    if (typeof credentials?.listRecords !== 'function') return []
+    let records
+    try {
+      records = await credentials.listRecords()
+    } catch (error) {
+      this.#log(`reading the credential keys failed: ${redact(error?.message ?? error)}`)
+      return []
+    }
+    const ordinals = new Set()
+    for (const entry of records) {
+      const key = typeof entry?.key === 'string' ? entry.key : ''
+      const prefix = `${RECORD_SCOPE}/`
+      if (!key.startsWith(prefix)) continue
+      const ordinal = extraCodexOrdinal(key.slice(prefix.length))
+      if (ordinal !== undefined) ordinals.add(ordinal)
+    }
+    return [...ordinals].sort((a, b) => a - b).map(extraCodexRoute)
   }
 
   /** `appAuth/begin`: starts a sign-in and returns its id at once; progress is polled. */
@@ -579,7 +617,17 @@ export class AuthBridge {
         if (record?.kind === 'grant') await credentials.deleteRecord(key)
       })
       this.#log(`${provider}: signed out`)
-      if (/^openai-codex-\d+$/.test(provider)) await this.#codex()
+      if (extraCodexOrdinal(provider) !== undefined) {
+        // The account is gone with its grant, and so is what was set for it:
+        // the ordinal is handed to the next account added.
+        const all = await this.#readOverrides()
+        if (provider in all) {
+          const next = { ...all }
+          delete next[provider]
+          await this.#writeOverrides(next)
+        }
+        await this.#codex()
+      }
     } catch (error) {
       this.#log(`${provider}: sign-out failed: ${redact(error?.stack ?? error)}`)
       throw new this.#RemoteError('app-auth/sign-out-failed', ERRORS.signOut, {})
@@ -701,7 +749,7 @@ export class AuthBridge {
           // The grant is stored; list() declares the route on its next call.
           this.#log(`${provider}: declaring the route failed: ${redact(error?.message ?? error)}`)
         }
-        if (/^openai-codex-\d+$/.test(provider)) await this.#codex()
+        if (extraCodexOrdinal(provider) !== undefined) await this.#codex()
         this.#finish(attempt, 'done')
       } else {
         this.#finishWithdrawn(attempt)
@@ -836,6 +884,10 @@ export class AuthBridge {
   #spec(provider) {
     const official = typeof provider === 'string' ? this.#siwc()?.[provider] : undefined
     if (official) return { siwc: official, displayName: official.displayName ?? SIWC_PROVIDER }
+    const ordinal = extraCodexOrdinal(provider)
+    // An extra ChatGPT account is whatever its grant says; the bridge cannot
+    // tell it apart from the main one except by the route.
+    if (ordinal !== undefined) return { displayName: `ChatGPT ${ordinal}`, callbackPort: 1455 }
     const spec = typeof provider === 'string' && Object.hasOwn(PROVIDERS, provider) ? PROVIDERS[provider] : undefined
     if (spec === undefined) throw new this.#RemoteError('app-auth/unknown-provider', '不支持这个登录方式', {})
     return spec
@@ -859,10 +911,10 @@ export class AuthBridge {
 
   /** Declares `providers.<id>` (catalog route: only a display name) unless some route already exists. */
   async #ensureRoute(provider) {
-    // Extra ChatGPT slots are served by the plugin's own provider, not by a
+    // Extra ChatGPT accounts are served by the plugin's own provider, not by a
     // settings route: a declared route has no models and cannot speak Codex.
     // An earlier build declared one, so drop it instead of offering it empty.
-    if (/^openai-codex-\d+$/.test(provider)) {
+    if (extraCodexOrdinal(provider) !== undefined) {
       await this.#removeRoute(provider)
       return false
     }

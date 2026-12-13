@@ -80,7 +80,7 @@ class ProvidersPage extends ConsumerWidget {
       children: [
         const NewChatDefaultsCard(),
         _OfficialAccounts(official: official, ready: readyOfficial),
-        if (legacy.isNotEmpty) _SubscriptionAccounts(statuses: legacy),
+        if (subs != null && subs.available) _SubscriptionAccounts(statuses: legacy),
         if (view.value?.supported == false)
           FeatureMessage(
             icon: AppIcons.unsupported,
@@ -228,7 +228,8 @@ class _OfficialAccounts extends ConsumerWidget {
 
 /// 「订阅」: ChatGPT and Claude, signed in through the engine's bridge. Left
 /// out entirely when the engine has no bridge (older DSH, a remote host
-/// without it) or is not connected.
+/// without it) or is not connected. The last row adds one more ChatGPT
+/// account, each with its own sign-in, route and model group.
 class _SubscriptionAccounts extends StatelessWidget {
   const _SubscriptionAccounts({required this.statuses});
 
@@ -239,8 +240,54 @@ class _SubscriptionAccounts extends StatelessWidget {
     padding: const EdgeInsets.only(bottom: 24),
     child: ListPageCard(
       title: context.l10n.engineProvidersSubscription,
-      children: [for (final status in statuses) _SubscriptionRow(status: status)],
+      children: [
+        for (final status in statuses) _SubscriptionRow(status: status),
+        const _AddChatGptAccount(),
+      ],
     ),
+  );
+}
+
+/// 「添加新账号」: the engine creates one more ChatGPT account (its own grant,
+/// route and model group) and the sign-in sheet opens for it.
+class _AddChatGptAccount extends ConsumerStatefulWidget {
+  const _AddChatGptAccount();
+
+  @override
+  ConsumerState<_AddChatGptAccount> createState() => _AddChatGptAccountState();
+}
+
+class _AddChatGptAccountState extends ConsumerState<_AddChatGptAccount> {
+  bool _adding = false;
+
+  Future<void> _add() async {
+    final backend = ref.read(subscriptionBackendProvider);
+    if (backend == null || _adding) return;
+    setState(() => _adding = true);
+    Subscription? subscription;
+    Object? failure;
+    try {
+      subscription = await backend.addAccount();
+    } catch (error) {
+      failure = error;
+    }
+    if (!mounted) return;
+    setState(() => _adding = false);
+    if (subscription == null) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(describeLoginError(failure!))));
+      return;
+    }
+    // The account exists from here on, signed out or not.
+    refreshAfterSubscriptionChange(ref);
+    await showSubscriptionLogin(context, subscription);
+  }
+
+  @override
+  Widget build(BuildContext context) => ListPageRow(
+    icon: AppIcons.add,
+    title: context.l10n.engineSubscriptionAddAccount,
+    chevron: false,
+    onTap: _adding ? null : _add,
   );
 }
 

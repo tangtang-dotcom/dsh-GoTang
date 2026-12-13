@@ -30,6 +30,9 @@ class FakeCredentials {
   async deleteRecord(key) {
     this.records.delete(key)
   }
+  async listRecords() {
+    return [...this.records].map(([key, record]) => ({ key, kind: record.kind }))
+  }
 }
 
 /** `settings` over one namespace: a base layer plus the user layer mutate() edits. */
@@ -448,7 +451,7 @@ test('signOut leaves a route declared by a lower layer, cancels a live attempt, 
 
 test('list repairs a missing route for a stored grant and never declares one without it', async () => {
   const { bridge, credentials, settings } = setup()
-  assert.deepEqual((await bridge.list()).providers.map((p) => p.signedIn), [false, false, false, false, false])
+  assert.deepEqual((await bridge.list()).providers.map((p) => p.signedIn), [false, false])
   assert.equal(settings.mutations.length, 0)
   credentials.records.set('llm-pi-ai/anthropic', { kind: 'grant', payload: { type: 'oauth', access: 'opaque' } })
   const { providers } = await bridge.list()
@@ -591,8 +594,8 @@ test('accountOf: email, then plan, never for an opaque token', () => {
 })
 
 test('accountOf: an extra ChatGPT account names its own email', () => {
-  // The slot routes are the same Codex grant shape, one per account.
-  for (const route of ['openai-codex-2', 'openai-codex-3', 'openai-codex-4']) {
+  // The extra routes are the same Codex grant shape, one per account.
+  for (const route of ['openai-codex-2', 'openai-codex-3', 'openai-codex-10']) {
     assert.equal(accountOf(route, { access: CODEX_TOKEN }), 'tester@example.invalid')
   }
   assert.equal(
@@ -600,21 +603,51 @@ test('accountOf: an extra ChatGPT account names its own email', () => {
     'ChatGPT Plus',
   )
   assert.equal(accountOf('openai-codex-2', { access: 'not-a-jwt' }), undefined)
-  // A lookalike that is not a Codex route stays unknown.
-  assert.equal(accountOf('openai-codex-two', { access: CODEX_TOKEN }), undefined)
+  // Lookalikes that are not an extra account's route stay unknown.
+  for (const route of ['openai-codex-two', 'openai-codex-1', 'openai-codex-02', 'openai-codex-']) {
+    assert.equal(accountOf(route, { access: CODEX_TOKEN }), undefined, route)
+  }
 })
 
-test('list names each signed-in route, and slots never borrow the main account', async () => {
+test('list names each signed-in route, and an account exists only with its grant', async () => {
   const { bridge, credentials } = setup()
   credentials.records.set('llm-pi-ai/openai-codex', { kind: 'grant', payload: { access: CODEX_TOKEN, refresh: 'r', expires: Date.now() + 3600e3 } })
   const other = fakeCodexToken({ 'https://api.openai.com/profile': { email: 'second@example.com' } })
   credentials.records.set('llm-pi-ai/openai-codex-2', { kind: 'grant', payload: { access: other, refresh: 'r', expires: Date.now() + 3600e3 } })
+  // A record that is not an extra account's grant, and one for another owner.
+  credentials.records.set('llm-pi-ai/openai-codex-4', { kind: 'api-key', payload: { key: 'sk-x' } })
+  credentials.records.set('other/openai-codex-3', { kind: 'grant', payload: { access: CODEX_TOKEN } })
 
   const { providers } = await bridge.list()
   const byId = Object.fromEntries(providers.map((entry) => [entry.id, entry]))
   assert.equal(byId['openai-codex'].account, 'tester@example.invalid')
   assert.equal(byId['openai-codex-2'].account, 'second@example.com')
-  assert.equal(byId['openai-codex-3'].signedIn, false)
+  assert.deepEqual(providers.map((entry) => entry.id), ['openai-codex', 'anthropic', 'openai-codex-2', 'openai-codex-4'])
+  assert.equal(byId['openai-codex-4'].signedIn, false)
+  assert.equal(byId['openai-codex-3'], undefined)
+})
+
+test('addAccount takes the lowest free ordinal and skips a sign-in in flight', async () => {
+  const { bridge, credentials, authorization } = setup()
+  assert.deepEqual(await bridge.addAccount(), { provider: 'openai-codex-2' })
+  credentials.records.set('llm-pi-ai/openai-codex-2', { kind: 'grant', payload: { access: CODEX_TOKEN } })
+  credentials.records.set('llm-pi-ai/openai-codex-3', { kind: 'grant', payload: { access: CODEX_TOKEN } })
+  assert.deepEqual(await bridge.addAccount(), { provider: 'openai-codex-4' })
+  // Signing in through 4 reserves it until the attempt ends.
+  authorization.register('llm-pi-ai/openai-codex-4', browserLogin({ provider: 'openai-codex', callback: new Promise(() => {}) }).run)
+  const { attemptId } = await bridge.begin('openai-codex-4')
+  await waitFor(bridge, attemptId, phase('open'))
+  assert.deepEqual(await bridge.addAccount(), { provider: 'openai-codex-5' })
+  // A cancelled attempt frees its ordinal again.
+  bridge.cancel(attemptId)
+  await waitFor(bridge, attemptId, phase('cancelled'))
+  assert.deepEqual(await bridge.addAccount(), { provider: 'openai-codex-4' })
+})
+
+test('addAccount is unavailable when the store cannot list its records', async () => {
+  const { bridge, credentials } = setup()
+  credentials.listRecords = undefined
+  await assert.rejects(() => bridge.addAccount(), /引擎暂时不能登录/)
 })
 
 test('dispose withdraws live attempts', async () => {
@@ -647,16 +680,20 @@ test('index.mjs loads the host protocol package and exposes SRC-compatible Remot
     return body === '' ? [] : body.split(',').map((part) => part.trim())
   }
   assert.deepEqual(
-    Object.fromEntries(['list', 'usage', 'begin', 'poll', 'answer', 'cancel', 'signOut'].map((m) => [m, wireNames(m)])),
-    { list: [], usage: ['provider'], begin: ['provider', 'newAccount'], poll: ['attemptId'], answer: ['attemptId', 'value'], cancel: ['attemptId'], signOut: ['provider'] },
+    Object.fromEntries(['list', 'usage', 'begin', 'poll', 'answer', 'cancel', 'signOut', 'addAccount'].map((m) => [m, wireNames(m)])),
+    { list: [], usage: ['provider'], begin: ['provider', 'newAccount'], poll: ['attemptId'], answer: ['attemptId', 'value'], cancel: ['attemptId'], signOut: ['provider'], addAccount: [] },
   )
 })
 
-test('extra ChatGPT slots advertise the oauth method as method objects', async () => {
+test('an extra ChatGPT account is any free ordinal, and its flow offers oauth as method objects', async () => {
   // The seam matches `begin`'s method against `candidate.id`; a bare string
   // array reads as "no method offered" and fails with UNKNOWN_METHOD.
-  const { EXTRA_CODEX_ROUTES, extraCodexFlow } = await import('../../assets/engine/auth/codex-slots.mjs')
-  assert.deepEqual(EXTRA_CODEX_ROUTES, ['openai-codex-2', 'openai-codex-3', 'openai-codex-4'])
+  const { extraCodexFlow, extraCodexOrdinal } = await import('../../assets/engine/auth/codex-slots.mjs')
+  assert.equal(extraCodexOrdinal('openai-codex-2'), 2)
+  assert.equal(extraCodexOrdinal('openai-codex-10'), 10)
+  for (const route of ['openai-codex', 'openai-codex-1', 'openai-codex-02', 'openai-codex-two', 'openai-codex-2x', undefined]) {
+    assert.equal(extraCodexOrdinal(route), undefined, String(route))
+  }
   const flow = extraCodexFlow('openai-codex-2', () => {})
   assert.equal(flow.key, 'llm-pi-ai/openai-codex-2')
   assert.deepEqual(flow.methods, [{ id: 'oauth', label: 'Sign in with ChatGPT' }])
@@ -675,7 +712,7 @@ test('pi-ai prompts are restated in the seam vocabulary', async () => {
 
 test('extra ChatGPT slots are separate accounts with separate routes', async () => {
   const { bridge, credentials, authorization, settings, logs } = setup()
-  // What the plugin registers for each slot: the same login, a slot-scoped key.
+  // What the plugin registers for each account: the same login, its own key.
   authorization.register('llm-pi-ai/openai-codex-2', async (session) => {
     await session.commit({ kind: 'grant', payload: { type: 'oauth', access: CODEX_TOKEN } })
   })
@@ -683,13 +720,34 @@ test('extra ChatGPT slots are separate accounts with separate routes', async () 
   await waitFor(bridge, attemptId, (step) => step.phase === 'done')
   assert.deepEqual(authorization.requests.at(-1), { key: 'llm-pi-ai/openai-codex-2', method: 'oauth' })
   assert.equal(credentials.records.has('llm-pi-ai/openai-codex'), false)
-  // A slot is served by the plugin's own provider; no settings route is declared.
+  // An account is served by the plugin's own provider; no settings route is declared.
   assert.equal(settings.user?.providers?.['openai-codex-2'], undefined)
   const { providers } = await bridge.list()
   assert.ok(providers.some((entry) => entry.id === 'openai-codex-2' && entry.signedIn), logs.join('\n'))
   await bridge.signOut('openai-codex-2')
   assert.equal(credentials.records.has('llm-pi-ai/openai-codex-2'), false)
   assert.equal(settings.user?.providers?.['openai-codex-2'], undefined)
+  // Signed out, the account is gone: the ordinal is free for the next one.
+  assert.deepEqual(await bridge.addAccount(), { provider: 'openai-codex-2' })
+})
+
+test('signing an extra account out takes the overrides set for it', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-overrides-'))
+  const overridesFile = join(dir, 'model-overrides.json')
+  const { bridge, authorization } = setup({ overridesFile })
+  authorization.register('llm-pi-ai/openai-codex-2', async (session) => {
+    await session.commit({ kind: 'grant', payload: { type: 'oauth', access: CODEX_TOKEN } })
+  })
+  const { attemptId } = await bridge.begin('openai-codex-2')
+  await waitFor(bridge, attemptId, (step) => step.phase === 'done')
+  await bridge.setModelOverride('openai-codex-2', 'gpt-6.3-astra', { contextWindow: 400000 })
+  await bridge.setModelOverride('openai-codex-3', 'gpt-6.3-astra', { contextWindow: 200000 })
+
+  await bridge.signOut('openai-codex-2')
+  // Another account's settings stay; a later account on ordinal 2 starts clean.
+  assert.deepEqual(JSON.parse(await readFile(overridesFile, 'utf8')), {
+    'openai-codex-3': { 'gpt-6.3-astra': { contextWindow: 200000 } },
+  })
 })
 
 test('model overrides for a bridge route round-trip through one file', async () => {

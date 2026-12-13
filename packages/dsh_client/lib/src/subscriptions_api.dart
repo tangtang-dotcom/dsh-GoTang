@@ -25,34 +25,55 @@ import 'providers_api.dart';
 import 'session_api.dart';
 
 /// A subscription the bridge can sign in to.
-enum Subscription {
-  chatgpt('openai-codex'),
-
-  /// Extra ChatGPT accounts: independent grant, route and model group each.
-  chatgpt2('openai-codex-2'),
-  chatgpt3('openai-codex-3'),
-  chatgpt4('openai-codex-4'),
-  claude('anthropic'),
-  chatgptOfficial('openai-siwc'),
-
-  /// The second official slot: an independent account, route and model group.
-  chatgptOfficial2('openai-siwc-2');
-
-  const Subscription(this.wire);
+///
+/// The bridge names every extra ChatGPT account by its ordinal
+/// (`openai-codex-2`, `openai-codex-3`, …), so the set is open: an account is
+/// whatever route the engine reports.
+final class Subscription {
+  const Subscription._(this.wire);
 
   /// The provider id used by both appAuth and the model catalog.
   final String wire;
 
+  /// The account signed in through pi-ai's Codex login.
+  static const chatgpt = Subscription._('openai-codex');
+  static const claude = Subscription._('anthropic');
+  static const chatgptOfficial = Subscription._('openai-siwc');
+
+  /// The second official slot: an independent account, route and model group.
+  static const chatgptOfficial2 = Subscription._('openai-siwc-2');
+
+  static const _known = [chatgpt, claude, chatgptOfficial, chatgptOfficial2];
+
+  /// An extra account's route: `openai-codex-` and an ordinal from 2 up.
+  static final _extraChatgpt = RegExp(r'^openai-codex-([2-9][0-9]*)$');
+
   /// The extra ChatGPT accounts: pi-ai's Codex protocol through a route the
   /// bridge owns, each with its own grant.
-  bool get isExtraChatgpt => this == chatgpt2 || this == chatgpt3 || this == chatgpt4;
+  bool get isExtraChatgpt => _extraChatgpt.hasMatch(wire);
+
+  /// The ordinal an extra account is named by (`ChatGPT 2`); null for the rest.
+  int? get extraChatgptOrdinal {
+    final match = _extraChatgpt.firstMatch(wire);
+    return match == null ? null : int.parse(match.group(1)!);
+  }
 
   static Subscription? fromWire(String? wire) {
-    for (final s in values) {
-      if (s.wire == wire) return s;
+    if (wire == null) return null;
+    for (final known in _known) {
+      if (known.wire == wire) return known;
     }
-    return null;
+    return _extraChatgpt.hasMatch(wire) ? Subscription._(wire) : null;
   }
+
+  @override
+  bool operator ==(Object other) => other is Subscription && other.wire == wire;
+
+  @override
+  int get hashCode => wire.hashCode;
+
+  @override
+  String toString() => wire;
 }
 
 /// Sign-in state of one subscription.
@@ -221,6 +242,15 @@ extension DshSubscriptions on DshClient {
         if (asMap(entry) case final map?)
           if (Subscription.fromWire(asString(map['id'])) case final s?) SubscriptionStatus.fromJson(s, map),
     ];
+  }
+
+  /// `appAuth/addAccount`: a route for one more ChatGPT account, with its own
+  /// grant, route and model group. Sign in with [beginLogin] afterwards.
+  Future<Subscription> addSubscriptionAccount() async {
+    final result = asMap(await rpc.call('appAuth/addAccount'));
+    final subscription = Subscription.fromWire(asString(result?['provider']));
+    if (subscription == null) throw const FormatException('appAuth/addAccount: invalid provider');
+    return subscription;
   }
 
   /// `appAuth/begin`: starts a sign-in; returns the attempt id to poll.

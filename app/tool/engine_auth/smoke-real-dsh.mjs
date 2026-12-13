@@ -112,8 +112,9 @@ try {
 
   console.log('== appAuth/list on a fresh home')
   const fresh = await value('appAuth/list')
-  const unsigned = ['openai-codex', 'openai-codex-2', 'openai-codex-3', 'openai-codex-4', 'anthropic'].map((id) => ({ id, signedIn: false }))
+  const unsigned = ['openai-codex', 'anthropic'].map((id) => ({ id, signedIn: false }))
   check(JSON.stringify(fresh) === JSON.stringify({ providers: unsigned }), `list: ${JSON.stringify(fresh)}`)
+  check(JSON.stringify(await value('appAuth/addAccount')) === '{"provider":"openai-codex-2"}', 'addAccount: the first free ordinal')
   check(Object.keys((await piAi()).value.providers ?? {}).length === 0, 'no llm-pi-ai route before sign-in')
 
   for (const [provider, authorize, port] of [

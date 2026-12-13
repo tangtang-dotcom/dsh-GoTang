@@ -173,4 +173,7 @@ class _FailingBeginBackend implements SubscriptionBackend {
 
   @override
   Future<void> signOut(Subscription subscription) async => throw StateError('Unexpected signOut');
+
+  @override
+  Future<Subscription> addAccount() async => throw StateError('Unexpected addAccount');
 }

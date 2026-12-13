@@ -8875,6 +8875,9 @@ class L10nZh extends L10n {
   String get engineProvidersSubscription => '订阅';
 
   @override
+  String get engineSubscriptionAddAccount => '添加新账号';
+
+  @override
   String get engineProvidersCustom => '自定义';
 
   @override

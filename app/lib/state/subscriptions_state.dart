@@ -16,13 +16,11 @@ import 'read_list_identity.dart' show readListLiveConnectionProvider;
 export 'package:dsh_client/dsh_client.dart' show LoginPhase, LoginStep, Subscription, SubscriptionStatus;
 
 /// 订阅在界面上的名字。
-String subscriptionLabel(Subscription s) => switch (s) {
-  Subscription.chatgpt || Subscription.chatgptOfficial || Subscription.chatgptOfficial2 => 'ChatGPT',
-  Subscription.chatgpt2 => 'ChatGPT 2',
-  Subscription.chatgpt3 => 'ChatGPT 3',
-  Subscription.chatgpt4 => 'ChatGPT 4',
-  Subscription.claude => 'Claude',
-};
+String subscriptionLabel(Subscription s) {
+  if (s == Subscription.claude) return 'Claude';
+  if (s.isExtraChatgpt) return 'ChatGPT ${s.extraChatgptOrdinal}';
+  return 'ChatGPT';
+}
 
 /// Signed in with a ChatGPT account through the engine's own bridge, rather
 /// than a pi-ai subscription route. Both official slots behave this way.
@@ -65,6 +63,9 @@ abstract class SubscriptionBackend {
 
   Future<void> signOut(Subscription subscription);
 
+  /// A route for one more ChatGPT account: its own grant, route and model group.
+  Future<Subscription> addAccount();
+
   /// Overrides a bridge-owned route keeps itself (the extra ChatGPT accounts).
   Future<Map<String, ModelOverride>> modelOverrides(Subscription subscription);
 
@@ -96,6 +97,9 @@ class ClientSubscriptionBackend implements SubscriptionBackend {
 
   @override
   Future<void> signOut(Subscription subscription) => client.signOut(subscription);
+
+  @override
+  Future<Subscription> addAccount() => client.addSubscriptionAccount();
 
   @override
   Future<Map<String, ModelOverride>> modelOverrides(Subscription subscription) =>

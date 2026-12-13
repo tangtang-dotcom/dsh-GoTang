@@ -157,7 +157,15 @@ void main() {
         for (final row in tester.widgetList<ListPageRow>(find.byType(ListPageRow)))
           row.title ?? row.spot?.title(appL10n),
       ];
-      expect(titles, [appL10n.viewModelSelect, 'DeepSeek', 'ChatGPT', 'Claude', 'My Gateway', '添加渠道']);
+      expect(titles, [
+        appL10n.viewModelSelect,
+        'DeepSeek',
+        'ChatGPT',
+        'Claude',
+        '添加新账号',
+        'My Gateway',
+        '添加渠道',
+      ]);
       // Plain letters, no brand marks: 「G」 and 「C」.
       expect(find.text('G'), findsOneWidget);
       expect(find.text('C'), findsOneWidget);
@@ -172,6 +180,7 @@ void main() {
       expect(find.text('订阅'), findsNothing);
       expect(find.text('ChatGPT'), findsNothing);
       expect(find.text('Claude'), findsNothing);
+      expect(find.text('添加新账号'), findsNothing);
     });
 
     testWidgets('the 登录 capsule ends 16 in, centred on the row', (tester) async {
@@ -187,6 +196,38 @@ void main() {
       expect(capsule.center.dy, moreOrLessEquals(row.center.dy, epsilon: 0.6));
       expect(capsule.height, moreOrLessEquals(LoginCapsule.height, epsilon: 0.6));
       expect(row.height, moreOrLessEquals(52, epsilon: 0.6));
+    });
+
+    testWidgets('添加新账号 creates the next ChatGPT account and opens its sign-in', (tester) async {
+      final bridge = FakeSubscriptionBackend(steps: const [LoginStep(phase: LoginPhase.open, url: _url)]);
+      final browser = FakeBrowser();
+      await _pump(tester, const ProvidersPage(), [
+        ...providerOverrides(FakeProviderBackend(), subscriptions: bridge),
+        accountBrowserProvider.overrideWithValue(browser),
+      ]);
+      await tester.ensureVisible(find.text('添加新账号'));
+      await tester.tap(find.text('添加新账号'));
+      await settle(tester);
+      expect(bridge.calls, contains('addAccount'));
+      expect(bridge.calls.where((call) => call.startsWith('begin:')), ['begin:openai-codex-2']);
+      expect(find.text(appL10n.engineSubscriptionSignIn('ChatGPT 2')), findsOneWidget);
+      // The account is listed behind the sheet from the start, signed out.
+      expect(find.text('ChatGPT 2'), findsOneWidget);
+      expect(browser.opened, [Uri.parse(_url)]);
+      await tester.tap(find.byTooltip('关闭'));
+      await settle(tester);
+      expect(bridge.calls, contains('cancel:att-1'));
+    });
+
+    testWidgets('添加新账号 on an engine without the method says so', (tester) async {
+      final bridge = FakeSubscriptionBackend()
+        ..addError = const DshRemoteException('gateway/method-not-found', 'no method appAuth/addAccount');
+      await _pump(tester, const ProvidersPage(), providerOverrides(FakeProviderBackend(), subscriptions: bridge));
+      await tester.ensureVisible(find.text('添加新账号'));
+      await tester.tap(find.text('添加新账号'));
+      await settle(tester);
+      expect(find.text(appL10n.stateSubscriptionUnsupported), findsOneWidget);
+      expect(bridge.calls.where((call) => call.startsWith('begin:')), isEmpty);
     });
   });
 
@@ -349,7 +390,7 @@ void main() {
 
     testWidgets('an extra ChatGPT account shows the override its bridge route holds', (tester) async {
       final bridge = FakeSubscriptionBackend(
-        statuses: const [SubscriptionStatus(subscription: Subscription.chatgpt2, signedIn: true)],
+        statuses: [SubscriptionStatus(subscription: Subscription.fromWire('openai-codex-2')!, signedIn: true)],
       )..overrides['openai-codex-2'] = {
           'gpt-5.1': const ModelOverride(contextWindow: 65536),
         };

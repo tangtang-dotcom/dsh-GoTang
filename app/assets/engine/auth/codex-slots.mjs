@@ -1,15 +1,31 @@
 // SPDX-License-Identifier: MIT
 //
 // Extra ChatGPT accounts on the pi-ai route. pi-ai registers a login flow only
-// for `llm-pi-ai/openai-codex`, so the bridge registers a sibling flow per slot
-// and drives pi-ai's own Codex login against a slot-scoped credential store.
+// for `llm-pi-ai/openai-codex`, so the bridge registers a sibling flow per
+// account and drives pi-ai's own Codex login against an account-scoped
+// credential store.
+//
+// There is no fixed list of accounts: one added through `appAuth/addAccount`
+// gets the lowest free ordinal (`openai-codex-2`, `openai-codex-3`, …) and
+// exists exactly as long as its grant does.
 
-/** Route ids of the extra slots, in slot order. */
-export const EXTRA_CODEX_ROUTES = Object.freeze(['openai-codex-2', 'openai-codex-3', 'openai-codex-4'])
+const EXTRA_ROUTE = /^openai-codex-([2-9]|[1-9]\d{1,6})$/
 
 /**
- * One extra slot's flow descriptor. `methods` holds `{id, label}` objects, not
- * bare ids: the seam matches `begin`'s method against `candidate.id`, so a
+ * The ordinal of an extra account's route (`openai-codex-2` → 2); `undefined`
+ * for the main route and for anything that is not a ChatGPT route.
+ */
+export const extraCodexOrdinal = (route) => {
+  const match = typeof route === 'string' ? EXTRA_ROUTE.exec(route) : null
+  return match === null ? undefined : Number(match[1])
+}
+
+/** The route id of the extra account with ordinal [n]. */
+export const extraCodexRoute = (n) => `openai-codex-${n}`
+
+/**
+ * One extra account's flow descriptor. `methods` holds `{id, label}` objects,
+ * not bare ids: the seam matches `begin`'s method against `candidate.id`, so a
  * string array reads as "no method offered" and fails with UNKNOWN_METHOD.
  *
  * @param route - provider id, e.g. 'openai-codex-2'.

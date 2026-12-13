@@ -403,6 +403,25 @@ class FakeSubscriptionBackend implements SubscriptionBackend {
         s.subscription == subscription ? SubscriptionStatus(subscription: subscription, signedIn: false) : s,
     ];
   }
+
+  /// Thrown by [addAccount] when set, as on an engine without the method.
+  Object? addError;
+
+  /// Creates the lowest unused extra ChatGPT account, signed out, as the
+  /// engine does.
+  @override
+  Future<Subscription> addAccount() async {
+    calls.add('addAccount');
+    if (addError case final error?) throw error;
+    final taken = {for (final s in statuses) s.subscription.wire};
+    var ordinal = 2;
+    while (taken.contains('openai-codex-$ordinal')) {
+      ordinal++;
+    }
+    final subscription = Subscription.fromWire('openai-codex-$ordinal')!;
+    statuses = [...statuses, SubscriptionStatus(subscription: subscription, signedIn: false)];
+    return subscription;
+  }
 }
 
 /// Everything a provider page needs, with [backend] as the active engine.

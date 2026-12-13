@@ -2755,6 +2755,7 @@
   "engineSubscriptionPlanNotEnabled": "This grant does not allow ChatGPT subscription models.",
   "engineSubscriptionRevocationUnconfirmed": "Signed out locally, but couldn’t confirm revocation with OpenAI.",
   "engineProvidersSubscription": "Subscriptions",
+  "engineSubscriptionAddAccount": "Add account",
   "engineProvidersCustom": "Custom",
   "engineProvidersCompatibleHint": "OpenAI- and Anthropic-compatible services",
   "engineProvidersReadOnly": "Engine settings are read-only. Can’t add providers",

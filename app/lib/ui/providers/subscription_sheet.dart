@@ -20,15 +20,7 @@ import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 
 /// A subscription's monogram letter (a plain letter, no brand mark).
-String subscriptionLetter(Subscription s) => switch (s) {
-  Subscription.chatgpt ||
-  Subscription.chatgpt2 ||
-  Subscription.chatgpt3 ||
-  Subscription.chatgpt4 ||
-  Subscription.chatgptOfficial ||
-  Subscription.chatgptOfficial2 => 'G',
-  Subscription.claude => 'C',
-};
+String subscriptionLetter(Subscription s) => s == Subscription.claude ? 'C' : 'G';
 
 /// Opens the sign-in sheet; true once signed in. Closing it cancels the
 /// attempt.

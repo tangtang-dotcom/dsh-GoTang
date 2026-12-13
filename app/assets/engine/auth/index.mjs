@@ -10,6 +10,7 @@
 //   appAuth/answer {attemptId, value} → {}
 //   appAuth/cancel {attemptId}    → {}
 //   appAuth/signOut {provider}    → {}
+//   appAuth/addAccount            → {provider}
 //
 // The app writes this directory into the guest (/opt/dsh-app/auth/) at every
 // engine start and mounts it with an extra `--patch` overlay that inserts this
@@ -34,7 +35,7 @@ import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { AuthBridge } from './bridge.mjs'
-import { EXTRA_CODEX_ROUTES, extraCodexFlow, restatePrompt } from './codex-slots.mjs'
+import { extraCodexFlow, extraCodexOrdinal, restatePrompt } from './codex-slots.mjs'
 
 /** Where the dsh-app rootfs installs DSH (the `dsh` shim runs this file). */
 const GUEST_DSH_BIN = '/opt/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js'
@@ -84,11 +85,12 @@ async function piAiImport(relative) {
 const { TypertRemoteService, Remote, RemoteError } = await hostImport('@deepseek-ai/dsh-typert-protocol')
 
 /**
- * Two independent official ChatGPT accounts: each slot has its own vault
- * record, catalog route and model group. Slot 0 keeps the original name, so an
- * account signed in before slots existed is read unchanged.
+ * Extra ChatGPT accounts (`openai-codex-2`, `openai-codex-3`, …): each one has
+ * its own credential record, route and model group, and exists for as long as
+ * its grant does. `openai-codex` keeps the original name, so an account signed
+ * in before extra accounts existed is read unchanged.
  */
-/** pi-ai's Codex login, redirected at a slot's own credential record. */
+/** pi-ai's Codex login, redirected at an account's own credential record. */
 const CODEX_ROUTE = 'openai-codex'
 
 /**
@@ -205,6 +207,7 @@ const REMOTE_METHODS = [
   'answer',
   'cancel',
   'signOut',
+  'addAccount',
   'modelOverrides',
   'setModelOverride',
   'clearModelOverride',
@@ -216,6 +219,7 @@ export default class AppAuth extends TypertRemoteService {
   // llm-pi-ai registers. settings is optional and looked up per call.
   static inject = ['credentials', 'authorization']
   #siwc
+  #authorization
   #codexSlots = new Map()
   #ensureChannels
 
@@ -240,9 +244,14 @@ export default class AppAuth extends TypertRemoteService {
       })
     }
     ctx.inject(['authorization'], (owner) => {
-      for (const route of EXTRA_CODEX_ROUTES) {
-        owner.authorization.registerFlow(extraCodexFlow(route, (session) => loginCodexSlot(owner, session, `llm-pi-ai/${route}`)))
-      }
+      this.#authorization = owner
+      owner.effect(() => () => {
+        if (this.#authorization === owner) this.#authorization = undefined
+      }, 'appAuth: authorization owner')
+      // Accounts that existed before this owner are signed in again through it.
+      void this.bridge.extraRoutes().then((routes) => {
+        for (const route of routes) this.#offerCodexFlow(route)
+      })
     })
     // One owner for every adapter registration. Registration is idempotent and
     // per channel: an already registered channel stays registered, because a
@@ -288,30 +297,31 @@ export default class AppAuth extends TypertRemoteService {
         }
         publishSiwc()
 
-        // Extra ChatGPT accounts: each slot serves its own route, because a
+        // Extra ChatGPT accounts: each serves its own route, because a
         // settings-declared route has no models and cannot speak the Codex
-        // protocol. A slot without a grant adds no provider to the model picker.
+        // protocol. An account without a grant adds no provider to the model picker.
         try {
           const credentials = owner.get('credentials')
           if (credentials === undefined) {
-            console.error('[dsh-app ChatGPT slots] credentials service is not reachable')
+            console.error('[dsh-app ChatGPT accounts] credentials service is not reachable')
             return
           }
-          for (const route of EXTRA_CODEX_ROUTES) {
+          const routes = await this.bridge.extraRoutes()
+          if (!active) return
+          // An account is gone once its grant is: the route leaves the picker.
+          for (const [route, registration] of codexSlots) {
+            if (routes.includes(route)) continue
+            registration.dispose()
+            codexSlots.delete(route)
+          }
+          for (const route of routes) {
             if (!active) return
+            this.#offerCodexFlow(route)
+            if (codexSlots.has(route)) continue
             const key = `llm-pi-ai/${route}`
             const record = await credentials.readRecord(key)
-            const granted = record?.kind === 'grant' && record.payload !== undefined
-            const registered = codexSlots.get(route)
-            if (!granted) {
-              if (registered) {
-                registered.dispose()
-                codexSlots.delete(route)
-              }
-              continue
-            }
-            if (registered) continue
-            const displayName = `ChatGPT ${route.slice('openai-codex-'.length)}`
+            if (record?.kind !== 'grant' || record.payload === undefined) continue
+            const displayName = `ChatGPT ${extraCodexOrdinal(route)}`
             const models = await codexSlotModels(credentials, route, displayName, key)
             if (!active) return
             const { registerCodexSlotProvider } = await import('./codex-slot-provider.mjs')
@@ -325,7 +335,7 @@ export default class AppAuth extends TypertRemoteService {
             }))
           }
         } catch (error) {
-          if (active) console.error(`[dsh-app ChatGPT slots] initialization failed: ${error?.message ?? error}`)
+          if (active) console.error(`[dsh-app ChatGPT accounts] initialization failed: ${error?.message ?? error}`)
         }
       }
 
@@ -364,6 +374,18 @@ export default class AppAuth extends TypertRemoteService {
     })
   }
 
+  /**
+   * Offers one extra account's sign-in flow on the current authorization
+   * owner. The seam takes one flow per key and rejects a second one, so the
+   * owner's own registry says whether this one is already offered.
+   */
+  #offerCodexFlow(route) {
+    const owner = this.#authorization
+    const key = `llm-pi-ai/${route}`
+    if (owner === undefined || owner.authorization.describe(key) !== undefined) return
+    owner.authorization.registerFlow(extraCodexFlow(route, (session) => loginCodexSlot(owner, session, key)))
+  }
+
   list() {
     return this.bridge.list()
   }
@@ -390,6 +412,13 @@ export default class AppAuth extends TypertRemoteService {
 
   signOut(provider) {
     return this.bridge.signOut(provider)
+  }
+
+  /** A route for one more ChatGPT account, with its sign-in flow offered. */
+  async addAccount() {
+    const { provider } = await this.bridge.addAccount()
+    this.#offerCodexFlow(provider)
+    return { provider }
   }
 
   modelOverrides(provider) {

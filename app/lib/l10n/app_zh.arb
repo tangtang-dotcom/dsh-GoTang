@@ -5005,6 +5005,7 @@
   "engineSubscriptionPlanNotEnabled": "此授权无法使用 ChatGPT 订阅模型。",
   "engineSubscriptionRevocationUnconfirmed": "本机已退出，但未能确认 OpenAI 是否已撤销授权。",
   "engineProvidersSubscription": "订阅",
+  "engineSubscriptionAddAccount": "添加新账号",
   "engineProvidersCustom": "自定义",
   "engineProvidersCompatibleHint": "OpenAI、Anthropic 兼容的服务",
   "engineProvidersReadOnly": "引擎设置是只读的，无法添加",

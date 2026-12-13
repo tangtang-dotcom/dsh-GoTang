@@ -16644,6 +16644,12 @@ abstract class L10n {
   /// **'订阅'**
   String get engineProvidersSubscription;
 
+  /// No description provided for @engineSubscriptionAddAccount.
+  ///
+  /// In zh, this message translates to:
+  /// **'添加新账号'**
+  String get engineSubscriptionAddAccount;
+
   /// No description provided for @engineProvidersCustom.
   ///
   /// In zh, this message translates to:
