@@ -258,6 +258,7 @@ export class AuthBridge {
   #fetch
   #siwc
   #codex
+  #offerFlow
   #usageFlight = new Map()
   #usageLast = new Map()
   #attempts = new Map()
@@ -278,6 +279,7 @@ export class AuthBridge {
     fetch = globalThis.fetch,
     siwc = () => undefined,
     codex = () => undefined,
+    offerFlow = () => {},
     overridesFile = join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'app-auth', 'model-overrides.json'),
   }) {
     this.#get = get
@@ -290,6 +292,7 @@ export class AuthBridge {
     this.#settingsNs = settingsNs
     this.#fetch = fetch
     this.#siwc = siwc
+    this.#offerFlow = offerFlow
     this.#overridesFile = overridesFile
   }
 
@@ -482,7 +485,8 @@ export class AuthBridge {
   /**
    * `appAuth/addAccount`: a route for one more ChatGPT account. It takes the
    * lowest ordinal no grant and no sign-in in flight uses, so signing in
-   * through it creates that account's own record, route and model group.
+   * through it creates that account's own record, route and model group. The
+   * flow is offered from here, where the caller cannot reach it with a proxy.
    */
   async addAccount() {
     const credentials = this.#get('credentials')
@@ -492,7 +496,9 @@ export class AuthBridge {
     const taken = new Set([...(await this.#extraRoutes(credentials)), ...this.#liveByProvider.keys()])
     let ordinal = 2
     while (taken.has(extraCodexRoute(ordinal))) ordinal += 1
-    return { provider: extraCodexRoute(ordinal) }
+    const provider = extraCodexRoute(ordinal)
+    this.#offerFlow(provider)
+    return { provider }
   }
 
   /** The extra ChatGPT accounts a credential record exists for, lowest ordinal first. */

@@ -179,22 +179,24 @@ function deferred() {
   return { promise, resolve, reject }
 }
 
-function setup({ ttlMs, portFree = true, settingsBase, withSettings = true, siwc, overridesFile } = {}) {
+function setup({ ttlMs, portFree = true, settingsBase, withSettings = true, siwc, overridesFile, offerFlow } = {}) {
   const credentials = new FakeCredentials()
   const authorization = new FakeAuthorization(credentials)
   const settings = withSettings ? new FakeSettings('llm-pi-ai', settingsBase) : undefined
   const logs = []
+  const offered = []
   const services = { credentials, authorization, settings }
   const bridge = new AuthBridge({
     get: (name) => services[name],
     log: (line) => logs.push(line),
     // The bridge keys capabilities by slot; these tests exercise slot 0 only.
     siwc: siwc && (() => { const value = siwc(); return value && { 'openai-siwc': value } }),
+    offerFlow: offerFlow ?? ((route) => offered.push(route)),
     probePort: async () => portFree,
     ...(ttlMs === undefined ? {} : { ttlMs }),
     ...(overridesFile === undefined ? {} : { overridesFile }),
   })
-  return { bridge, credentials, authorization, settings, logs }
+  return { bridge, credentials, authorization, settings, logs, offered }
 }
 
 /** Polls until [predicate] holds for the step (the flow runs on the event loop). */
@@ -628,7 +630,7 @@ test('list names each signed-in route, and an account exists only with its grant
 })
 
 test('addAccount takes the lowest free ordinal and skips a sign-in in flight', async () => {
-  const { bridge, credentials, authorization } = setup()
+  const { bridge, credentials, authorization, offered } = setup()
   assert.deepEqual(await bridge.addAccount(), { provider: 'openai-codex-2' })
   credentials.records.set('llm-pi-ai/openai-codex-2', { kind: 'grant', payload: { access: CODEX_TOKEN } })
   credentials.records.set('llm-pi-ai/openai-codex-3', { kind: 'grant', payload: { access: CODEX_TOKEN } })
@@ -642,6 +644,20 @@ test('addAccount takes the lowest free ordinal and skips a sign-in in flight', a
   bridge.cancel(attemptId)
   await waitFor(bridge, attemptId, phase('cancelled'))
   assert.deepEqual(await bridge.addAccount(), { provider: 'openai-codex-4' })
+  // Every route handed out is offered as a sign-in flow by the time it is returned.
+  assert.deepEqual(offered, ['openai-codex-2', 'openai-codex-4', 'openai-codex-5', 'openai-codex-4'])
+})
+
+test('a sign-in started right after addAccount finds the flow it was offered', async () => {
+  const { bridge, credentials, authorization } = setup({
+    offerFlow: (route) => authorization.register(`llm-pi-ai/${route}`, browserLogin({ provider: 'openai-codex', callback: new Promise(() => {}) }).run),
+  })
+  const { provider } = await bridge.addAccount()
+  const { attemptId } = await bridge.begin(provider)
+  await waitFor(bridge, attemptId, phase('open'))
+  bridge.cancel(attemptId)
+  await waitFor(bridge, attemptId, phase('cancelled'))
+  assert.equal(credentials.records.size, 0)
 })
 
 test('addAccount is unavailable when the store cannot list its records', async () => {
@@ -683,6 +699,14 @@ test('index.mjs loads the host protocol package and exposes SRC-compatible Remot
     Object.fromEntries(['list', 'usage', 'begin', 'poll', 'answer', 'cancel', 'signOut', 'addAccount'].map((m) => [m, wireNames(m)])),
     { list: [], usage: ['provider'], begin: ['provider', 'newAccount'], poll: ['attemptId'], answer: ['attemptId', 'value'], cancel: ['attemptId'], signOut: ['provider'], addAccount: [] },
   )
+  // The Gateway calls a Remote method with a service proxy as receiver, and a
+  // proxy cannot reach a private field: such a method fails with
+  // "Receiver must be an instance of class AppAuth" before its body runs.
+  for (const m of Object.keys(wireNames)) {
+    assert.equal(/\bthis\.#/.test(Function.prototype.toString.call(AppAuth.prototype[m])), false, `${m} touches a private field`)
+  }
+  const proxied = new Proxy({ bridge: { addAccount: async () => ({ provider: 'openai-codex-2' }) } }, {})
+  assert.deepEqual(await Reflect.apply(AppAuth.prototype.addAccount, proxied, []), { provider: 'openai-codex-2' })
 })
 
 test('an extra ChatGPT account is any free ordinal, and its flow offers oauth as method objects', async () => {

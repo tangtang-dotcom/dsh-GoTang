@@ -229,6 +229,7 @@ export default class AppAuth extends TypertRemoteService {
     for (const mark of markRemoteMethods) mark.call(this)
     this.bridge = new AuthBridge({
       get: (name) => ctx.get(name), RemoteError, siwc: () => this.#siwc, codex: () => this.#ensureChannels?.(),
+      offerFlow: (route) => this.#offerCodexFlow(route),
     })
     ctx.effect(() => () => this.bridge.dispose(), 'appAuth: sign-in attempts')
     // The same authorization writers survive replacement of the LLM owner.
@@ -414,11 +415,13 @@ export default class AppAuth extends TypertRemoteService {
     return this.bridge.signOut(provider)
   }
 
-  /** A route for one more ChatGPT account, with its sign-in flow offered. */
-  async addAccount() {
-    const { provider } = await this.bridge.addAccount()
-    this.#offerCodexFlow(provider)
-    return { provider }
+  /**
+   * A route for one more ChatGPT account, with its sign-in flow offered. The
+   * gateway calls a Remote method with a service proxy as receiver, and a
+   * proxy cannot reach a private field, so this method touches none of them.
+   */
+  addAccount() {
+    return this.bridge.addAccount()
   }
 
   modelOverrides(provider) {
