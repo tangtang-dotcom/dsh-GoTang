@@ -216,15 +216,15 @@ export default class AppAuth extends TypertRemoteService {
   // llm-pi-ai registers. settings is optional and looked up per call.
   static inject = ['credentials', 'authorization']
   #siwc
-  #codexSlots = []
-  #refreshCodex
+  #codexSlots = new Map()
+  #ensureChannels
 
   /** @param ctx - plugin context. */
   constructor(ctx) {
     super(ctx, 'appAuth')
     for (const mark of markRemoteMethods) mark.call(this)
     this.bridge = new AuthBridge({
-      get: (name) => ctx.get(name), RemoteError, siwc: () => this.#siwc, codex: () => this.#refreshCodex?.(),
+      get: (name) => ctx.get(name), RemoteError, siwc: () => this.#siwc, codex: () => this.#ensureChannels?.(),
     })
     ctx.effect(() => () => this.bridge.dispose(), 'appAuth: sign-in attempts')
     // The same authorization writers survive replacement of the LLM owner.
@@ -244,42 +244,79 @@ export default class AppAuth extends TypertRemoteService {
         owner.authorization.registerFlow(extraCodexFlow(route, (session) => loginCodexSlot(owner, session, `llm-pi-ai/${route}`)))
       }
     })
+    // One owner for every adapter registration. Registration is idempotent and
+    // per channel: an already registered channel stays registered, because a
+    // missing adapter is what the client sees as NO_ADAPTER, and an empty model
+    // list is what a sign-in or sign-out rewrite used to leave behind.
     ctx.inject(['llm', 'credentials'], async (owner) => {
       let active = true
-      let registrations = []
-      owner.effect(() => () => {
-        active = false
-        this.#siwc = undefined
-        this.bridge.withdrawOpenAiAttempt()
-        for (const registration of registrations) registration.dispose()
-        registrations = []
-        for (const registration of this.#codexSlots) registration.dispose()
-        this.#codexSlots = []
-        this.#refreshCodex = undefined
-      }, 'appAuth: OpenAI channels')
-      // Extra ChatGPT accounts: each slot serves its own route, because a
-      // settings-declared route has no models and cannot speak the Codex
-      // protocol. A slot without a grant adds no provider to the model picker.
-      this.#refreshCodex = async () => {
-        for (const registration of this.#codexSlots) registration.dispose()
-        this.#codexSlots = []
-        if (!active) return
-        // The owner exposes only the services it was injected with.
-        const credentials = owner.get('credentials')
-        if (credentials === undefined) {
-          console.error('[dsh-app ChatGPT slots] credentials service is not reachable')
-          return
+      const siwcSlots = new Map()
+      const codexSlots = new Map()
+      let pending
+
+      const publishSiwc = () => {
+        this.#siwc = siwcSlots.size === 0
+          ? undefined
+          : Object.fromEntries(
+              [...siwcSlots].map(([provider, entry]) => [
+                provider,
+                { oauth: entry.oauth, invalidate: entry.registration.invalidate, displayName: entry.displayName },
+              ]),
+            )
+      }
+
+      /** Registers every channel that has a grant and is not registered yet. */
+      const ensure = async () => {
+        for (const slot of SIWC_SLOTS) {
+          if (!active) return
+          if (siwcSlots.has(slot.provider)) continue
+          try {
+            const oauth = await (oauthReady.get(slot.slot) ?? oauthReady.set(slot.slot, openOAuth(slot.slot)).get(slot.slot))
+            if (!oauth || !active) continue
+            const { registerSiwcProvider } = await import('./siwc/provider.mjs')
+            if (!active) return
+            const registration = registerSiwcProvider({
+              llm: owner.llm,
+              oauth,
+              provider: slot.provider,
+              getAttachments: () => owner.get('attachments'),
+            })
+            siwcSlots.set(slot.provider, { oauth, registration, displayName: slot.displayName })
+          } catch (error) {
+            console.error(`[dsh-app OpenAI channels] ${slot.provider} registration failed: ${error?.message ?? error}`)
+          }
         }
+        publishSiwc()
+
+        // Extra ChatGPT accounts: each slot serves its own route, because a
+        // settings-declared route has no models and cannot speak the Codex
+        // protocol. A slot without a grant adds no provider to the model picker.
         try {
-          const { registerCodexSlotProvider } = await import('./codex-slot-provider.mjs')
+          const credentials = owner.get('credentials')
+          if (credentials === undefined) {
+            console.error('[dsh-app ChatGPT slots] credentials service is not reachable')
+            return
+          }
           for (const route of EXTRA_CODEX_ROUTES) {
+            if (!active) return
             const key = `llm-pi-ai/${route}`
             const record = await credentials.readRecord(key)
-            if (record?.kind !== 'grant' || record.payload === undefined) continue
+            const granted = record?.kind === 'grant' && record.payload !== undefined
+            const registered = codexSlots.get(route)
+            if (!granted) {
+              if (registered) {
+                registered.dispose()
+                codexSlots.delete(route)
+              }
+              continue
+            }
+            if (registered) continue
             const displayName = `ChatGPT ${route.slice('openai-codex-'.length)}`
             const models = await codexSlotModels(credentials, route, displayName, key)
             if (!active) return
-            this.#codexSlots.push(registerCodexSlotProvider({
+            const { registerCodexSlotProvider } = await import('./codex-slot-provider.mjs')
+            if (!active) return
+            codexSlots.set(route, registerCodexSlotProvider({
               llm: owner.llm,
               provider: route,
               displayName,
@@ -291,39 +328,39 @@ export default class AppAuth extends TypertRemoteService {
           if (active) console.error(`[dsh-app ChatGPT slots] initialization failed: ${error?.message ?? error}`)
         }
       }
-      await this.#refreshCodex()
-      // A slot grant can also appear while the bridge is not the writer (a
-      // credential reload, another client), so follow the record itself.
-      const stopWatching = owner.on('credentials/record-updated', (key) => {
-        if (typeof key === 'string' && key.startsWith('llm-pi-ai/openai-codex-')) void this.#refreshCodex?.()
-      })
-      owner.effect(() => () => stopWatching(), 'appAuth: ChatGPT slots follow credentials')
-      try {
-        const { registerSiwcProvider } = await import('./siwc/provider.mjs')
-        const channels = {}
-        for (const slot of SIWC_SLOTS) {
-          if (!active) return
-          const oauth = await (oauthReady.get(slot.slot) ?? oauthReady.set(slot.slot, openOAuth(slot.slot)).get(slot.slot))
-          if (!oauth) continue
-          const registration = registerSiwcProvider({
-            llm: owner.llm,
-            oauth,
-            provider: slot.provider,
-            getAttachments: () => owner.get('attachments'),
-          })
-          registrations.push(registration)
-          channels[slot.provider] = {
-            oauth,
-            invalidate: registration.invalidate,
-            displayName: slot.displayName,
-          }
-        }
-        if (!active) return
-        this.#siwc = Object.keys(channels).length > 0 ? channels : undefined
-      } catch {
-        if (active) console.error('[dsh-app OpenAI channels] initialization failed')
-      }
 
+      // Credential writes arrive in bursts (a sign-in commits, a token refresh
+      // rotates, a sign-out deletes): coalesce them into one pass.
+      const requestEnsure = () => {
+        if (!active) return
+        clearTimeout(pending)
+        pending = setTimeout(() => {
+          pending = undefined
+          if (active) void ensure()
+        }, 250)
+        pending.unref?.()
+      }
+      this.#ensureChannels = ensure
+
+      await ensure()
+      // A grant can also appear while the bridge is not the writer (a
+      // credential reload, another client), so follow the records themselves.
+      const stopWatching = owner.on('credentials/record-updated', (key) => {
+        if (typeof key !== 'string') return
+        if (key.startsWith('llm-pi-ai/openai-codex') || key.startsWith('openai-siwc')) requestEnsure()
+      })
+      owner.effect(() => () => {
+        active = false
+        clearTimeout(pending)
+        this.#ensureChannels = undefined
+        this.#siwc = undefined
+        this.bridge.withdrawOpenAiAttempt()
+        for (const entry of siwcSlots.values()) entry.registration.dispose()
+        siwcSlots.clear()
+        for (const registration of codexSlots.values()) registration.dispose()
+        codexSlots.clear()
+        stopWatching()
+      }, 'appAuth: OpenAI channels')
     })
   }
 
