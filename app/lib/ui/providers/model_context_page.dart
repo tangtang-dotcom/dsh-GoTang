@@ -88,36 +88,9 @@ class _ModelContextPageState extends ConsumerState<ModelContextPage> {
       return;
     }
     final backend = ref.read(providerBackendProvider);
-    final bridge = ref.read(subscriptionBackendProvider);
-    if (backend == null && bridge == null) return;
+    if (backend == null) return;
     // 保留这条覆盖上的其他字段（名称、输出上限……），只改上下文长度。
     final next = (widget.current ?? const ModelOverride()).withContextWindow(value);
-    if (widget.subscription.isExtraChatgpt) {
-      // 额外账号的路由由桥自己维护，覆盖也写回桥，不碰 settings。
-      if (bridge == null) return;
-      setState(() {
-        _saving = true;
-        _formError = null;
-      });
-      try {
-        if (next.isEmpty) {
-          await bridge.clearModelOverride(widget.subscription, widget.modelId);
-        } else {
-          await bridge.setModelOverride(widget.subscription, widget.modelId, next);
-        }
-        if (!mounted) return;
-        ref.invalidate(subscriptionProfileProvider(widget.subscription));
-        Navigator.of(context).pop();
-      } catch (error) {
-        if (mounted) {
-          setState(() => _formError = context.l10n.engineProviderSaveFailed(describeProviderError(error)));
-        }
-      } finally {
-        if (mounted) setState(() => _saving = false);
-      }
-      return;
-    }
-    if (backend == null) return;
     final profile = ref.read(subscriptionProfileProvider(widget.subscription)).value;
     final last = (profile?.modelOverrides.length ?? 2) <= 1;
     setState(() {

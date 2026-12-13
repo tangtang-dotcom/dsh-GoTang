@@ -388,14 +388,23 @@ void main() {
       expect(profileReads, 0);
     });
 
-    testWidgets('an extra ChatGPT account shows the override its bridge route holds', (tester) async {
+    testWidgets('an extra ChatGPT account shows the override of the main route', (tester) async {
       final bridge = FakeSubscriptionBackend(
         statuses: [SubscriptionStatus(subscription: Subscription.fromWire('openai-codex-2')!, signedIn: true)],
-      )..overrides['openai-codex-2'] = {
-          'gpt-5.1': const ModelOverride(contextWindow: 65536),
-        };
+      );
       await _pump(tester, const ProvidersPage(), [
-        ...providerOverrides(FakeProviderBackend(), subscriptions: bridge),
+        ...providerOverrides(
+          FakeProviderBackend(
+            profiles: const [
+              ProviderProfile(
+                route: 'openai-codex',
+                displayName: 'ChatGPT',
+                modelOverrides: {'gpt-5.1': ModelOverride(contextWindow: 65536)},
+              ),
+            ],
+          ),
+          subscriptions: bridge,
+        ),
         operatingSystemProvider.overrideWithValue('android'),
         modelCatalogProvider.overrideWith(
           (ref) async => const ModelCatalog(
@@ -413,8 +422,8 @@ void main() {
       await tester.tap(find.text('ChatGPT 2'));
       await settle(tester);
       final row = tester.widget<ListPageRow>(find.widgetWithText(ListPageRow, 'gpt-5.1'));
-      // The route has no settings profile, yet the row reads and edits the
-      // context override the bridge keeps for it.
+      // The account has no settings profile of its own: only the account
+      // differs, so the row reads and edits the main route's override.
       expect(row.value, isNotNull);
       expect(row.onTap, isNotNull);
     });

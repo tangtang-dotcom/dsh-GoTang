@@ -65,13 +65,6 @@ abstract class SubscriptionBackend {
 
   /// A route for one more ChatGPT account: its own grant, route and model group.
   Future<Subscription> addAccount();
-
-  /// Overrides a bridge-owned route keeps itself (the extra ChatGPT accounts).
-  Future<Map<String, ModelOverride>> modelOverrides(Subscription subscription);
-
-  Future<void> setModelOverride(Subscription subscription, String modelId, ModelOverride override);
-
-  Future<void> clearModelOverride(Subscription subscription, String modelId);
 }
 
 class ClientSubscriptionBackend implements SubscriptionBackend {
@@ -100,18 +93,6 @@ class ClientSubscriptionBackend implements SubscriptionBackend {
 
   @override
   Future<Subscription> addAccount() => client.addSubscriptionAccount();
-
-  @override
-  Future<Map<String, ModelOverride>> modelOverrides(Subscription subscription) =>
-      client.subscriptionModelOverrides(subscription);
-
-  @override
-  Future<void> setModelOverride(Subscription subscription, String modelId, ModelOverride override) =>
-      client.setSubscriptionModelOverride(subscription, modelId, override);
-
-  @override
-  Future<void> clearModelOverride(Subscription subscription, String modelId) =>
-      client.clearSubscriptionModelOverride(subscription, modelId);
 }
 
 /// The active engine's sign-in bridge; null while not connected.
@@ -211,21 +192,10 @@ final subscriptionProfileProvider = FutureProvider.autoDispose.family<ProviderPr
   final sub = backend.changes.listen((_) => ref.invalidateSelf());
   ref.onDispose(() => unawaited(sub.cancel()));
   final settings = await backend.read();
-  final declared = settings?.byRoute(subscription.wire);
-  if (declared != null) return declared;
-  // An extra ChatGPT account serves its own route without a settings profile:
-  // the provider comes from the engine's bridge, not from llm-pi-ai settings.
-  // The usage sheet still needs the route to know it is a subscription.
-  if (subscription.isExtraChatgpt) {
-    final bridge = ref.watch(subscriptionBackendProvider);
-    if (bridge == null) return null;
-    return ProviderProfile(
-      route: subscription.wire,
-      displayName: subscriptionLabel(subscription),
-      modelOverrides: await bridge.modelOverrides(subscription),
-    );
-  }
-  return null;
+  // An extra ChatGPT account runs on the main route's profile: only the
+  // account differs, so its overrides are the main route's own.
+  final route = subscription.isExtraChatgpt ? Subscription.chatgpt.wire : subscription.wire;
+  return settings?.byRoute(route);
 });
 
 /// One sign-in attempt, polled about once a second while its sheet is open.

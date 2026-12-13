@@ -97,6 +97,19 @@ const CODEX_ROUTE = 'openai-codex'
  * A pi-ai `CredentialStore` over one harness record: every read, write and
  * delete it performs lands on [key], whatever provider id pi-ai passes.
  */
+/** The JSON image of a credential, as the stock adapter's store stores it. */
+function jsonImage(value) {
+  if (Array.isArray(value)) return value.map((entry) => (entry === undefined ? null : jsonImage(entry)))
+  if (typeof value === 'object' && value !== null && Object.getPrototypeOf(value) === Object.prototype) {
+    const image = {}
+    for (const [key, member] of Object.entries(value)) {
+      if (member !== undefined) image[key] = jsonImage(member)
+    }
+    return image
+  }
+  return value
+}
+
 function slotCredentialStore(credentials, key) {
   const payloadOf = (record) => (record?.kind === 'grant' ? record.payload : undefined)
   return {
@@ -110,41 +123,13 @@ function slotCredentialStore(credentials, key) {
     modify(_providerId, mutate) {
       return credentials.modifyRecord(key, async (current) => {
         const next = await mutate(payloadOf(current))
-        return next === undefined ? undefined : { kind: 'grant', payload: next }
+        return next === undefined ? undefined : { kind: 'grant', payload: jsonImage(next) }
       })
     },
     async delete() {
       await credentials.deleteRecord(key)
     },
   }
-}
-
-/**
- * A pi-ai model collection for one extra slot: the Codex provider cloned onto
- * the slot's own route id and credential record, so listing models and running
- * a request (including token refresh) stay pi-ai's own code paths.
- */
-async function codexSlotModels(credentials, route, displayName, key) {
-  const [
-    { createModels, createProvider }, { openAICodexResponsesApi }, { OPENAI_CODEX_MODELS },
-    { lazyOAuth }, { loadOpenAICodexOAuth },
-  ] = await Promise.all([
-    piAiImport('models.js'),
-    piAiImport('api/openai-codex-responses.lazy.js'),
-    piAiImport('providers/openai-codex.models.js'),
-    piAiImport('auth/helpers.js'),
-    piAiImport('auth/oauth/load.js'),
-  ])
-  const models = createModels({ credentials: slotCredentialStore(credentials, key) })
-  models.setProvider(createProvider({
-    id: route,
-    name: displayName,
-    baseUrl: 'https://chatgpt.com/backend-api',
-    auth: { oauth: lazyOAuth({ name: 'OpenAI (ChatGPT Plus/Pro)', isSubscription: true, load: loadOpenAICodexOAuth }) },
-    models: Object.values(OPENAI_CODEX_MODELS).map((model) => ({ ...model, provider: route })),
-    api: openAICodexResponsesApi(),
-  }))
-  return models
 }
 
 /** pi-ai login events, in the vocabulary the bridge's attempt state machine reads. */
@@ -208,9 +193,6 @@ const REMOTE_METHODS = [
   'cancel',
   'signOut',
   'addAccount',
-  'modelOverrides',
-  'setModelOverride',
-  'clearModelOverride',
 ]
 const markRemoteMethods = []
 
@@ -298,9 +280,9 @@ export default class AppAuth extends TypertRemoteService {
         }
         publishSiwc()
 
-        // Extra ChatGPT accounts: each serves its own route, because a
-        // settings-declared route has no models and cannot speak the Codex
-        // protocol. An account without a grant adds no provider to the model picker.
+        // Extra ChatGPT accounts: each serves its own route on the stock pi-ai
+        // adapter, with its own credential record. An account without a grant
+        // adds no provider to the model picker.
         try {
           const credentials = owner.get('credentials')
           if (credentials === undefined) {
@@ -319,20 +301,15 @@ export default class AppAuth extends TypertRemoteService {
             if (!active) return
             this.#offerCodexFlow(route)
             if (codexSlots.has(route)) continue
-            const key = `llm-pi-ai/${route}`
-            const record = await credentials.readRecord(key)
+            const record = await credentials.readRecord(`llm-pi-ai/${route}`)
             if (record?.kind !== 'grant' || record.payload === undefined) continue
             const displayName = `ChatGPT ${extraCodexOrdinal(route)}`
-            const models = await codexSlotModels(credentials, route, displayName, key)
-            if (!active) return
             const { registerCodexSlotProvider } = await import('./codex-slot-provider.mjs')
             if (!active) return
             codexSlots.set(route, registerCodexSlotProvider({
               llm: owner.llm,
               provider: route,
               displayName,
-              models,
-              overrides: async () => (await this.bridge.modelOverrides(route)).overrides,
             }))
           }
         } catch (error) {
@@ -424,17 +401,6 @@ export default class AppAuth extends TypertRemoteService {
     return this.bridge.addAccount()
   }
 
-  modelOverrides(provider) {
-    return this.bridge.modelOverrides(provider)
-  }
-
-  setModelOverride(provider, model, override) {
-    return this.bridge.setModelOverride(provider, model, override)
-  }
-
-  clearModelOverride(provider, model) {
-    return this.bridge.clearModelOverride(provider, model)
-  }
 }
 
 for (const name of REMOTE_METHODS) {

@@ -12,10 +12,8 @@
 
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
-import { homedir, tmpdir } from 'node:os'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { mkdtemp } from 'node:fs/promises'
 import { test } from 'node:test'
 
 import { AuthBridge, BridgeError, COPY, ERRORS, accountOf, describeFailure, redact } from '../../assets/engine/auth/bridge.mjs'
@@ -179,7 +177,7 @@ function deferred() {
   return { promise, resolve, reject }
 }
 
-function setup({ ttlMs, portFree = true, settingsBase, withSettings = true, siwc, overridesFile, offerFlow } = {}) {
+function setup({ ttlMs, portFree = true, settingsBase, withSettings = true, siwc, offerFlow } = {}) {
   const credentials = new FakeCredentials()
   const authorization = new FakeAuthorization(credentials)
   const settings = withSettings ? new FakeSettings('llm-pi-ai', settingsBase) : undefined
@@ -194,7 +192,6 @@ function setup({ ttlMs, portFree = true, settingsBase, withSettings = true, siwc
     offerFlow: offerFlow ?? ((route) => offered.push(route)),
     probePort: async () => portFree,
     ...(ttlMs === undefined ? {} : { ttlMs }),
-    ...(overridesFile === undefined ? {} : { overridesFile }),
   })
   return { bridge, credentials, authorization, settings, logs, offered }
 }
@@ -753,53 +750,4 @@ test('extra ChatGPT slots are separate accounts with separate routes', async () 
   assert.equal(settings.user?.providers?.['openai-codex-2'], undefined)
   // Signed out, the account is gone: the ordinal is free for the next one.
   assert.deepEqual(await bridge.addAccount(), { provider: 'openai-codex-2' })
-})
-
-test('signing an extra account out takes the overrides set for it', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'dsh-overrides-'))
-  const overridesFile = join(dir, 'model-overrides.json')
-  const { bridge, authorization } = setup({ overridesFile })
-  authorization.register('llm-pi-ai/openai-codex-2', async (session) => {
-    await session.commit({ kind: 'grant', payload: { type: 'oauth', access: CODEX_TOKEN } })
-  })
-  const { attemptId } = await bridge.begin('openai-codex-2')
-  await waitFor(bridge, attemptId, (step) => step.phase === 'done')
-  await bridge.setModelOverride('openai-codex-2', 'gpt-6.3-astra', { contextWindow: 400000 })
-  await bridge.setModelOverride('openai-codex-3', 'gpt-6.3-astra', { contextWindow: 200000 })
-
-  await bridge.signOut('openai-codex-2')
-  // Another account's settings stay; a later account on ordinal 2 starts clean.
-  assert.deepEqual(JSON.parse(await readFile(overridesFile, 'utf8')), {
-    'openai-codex-3': { 'gpt-6.3-astra': { contextWindow: 200000 } },
-  })
-})
-
-test('model overrides for a bridge route round-trip through one file', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'dsh-overrides-'))
-  const overridesFile = join(dir, 'model-overrides.json')
-  const { bridge } = setup({ overridesFile })
-
-  assert.deepEqual(await bridge.modelOverrides('openai-codex-2'), { provider: 'openai-codex-2', overrides: {} })
-
-  await bridge.setModelOverride('openai-codex-2', 'gpt-6.3-astra', { contextWindow: 400000 })
-  const written = JSON.parse(await readFile(overridesFile, 'utf8'))
-  assert.deepEqual(written, { 'openai-codex-2': { 'gpt-6.3-astra': { contextWindow: 400000 } } })
-
-  // A second bridge over the same file sees the edit, so it survives a restart.
-  const { bridge: restarted } = setup({ overridesFile })
-  assert.deepEqual((await restarted.modelOverrides('openai-codex-2')).overrides, {
-    'gpt-6.3-astra': { contextWindow: 400000 },
-  })
-
-  await bridge.clearModelOverride('openai-codex-2', 'gpt-6.3-astra')
-  assert.deepEqual(await bridge.modelOverrides('openai-codex-2'), { provider: 'openai-codex-2', overrides: {} })
-  assert.deepEqual(JSON.parse(await readFile(overridesFile, 'utf8')), {})
-})
-
-test('a model override rejects values that are not a size', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'dsh-overrides-'))
-  const { bridge } = setup({ overridesFile: join(dir, 'model-overrides.json') })
-  await assert.rejects(() => bridge.setModelOverride('openai-codex-2', 'gpt-6.3-astra', { contextWindow: 0 }), /这个值/)
-  await assert.rejects(() => bridge.setModelOverride('openai-codex-2', 'gpt-6.3-astra', { contextWindow: '400k' }), /这个值/)
-  await assert.rejects(() => bridge.setModelOverride('nope', 'gpt-6.3-astra', { contextWindow: 100 }), /不支持这个登录方式/)
 })

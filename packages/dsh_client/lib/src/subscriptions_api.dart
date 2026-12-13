@@ -21,7 +21,6 @@
 library;
 
 import 'json.dart';
-import 'providers_api.dart';
 import 'session_api.dart';
 
 /// A subscription the bridge can sign in to.
@@ -275,40 +274,4 @@ extension DshSubscriptions on DshClient {
 
   /// `appAuth/signOut`: removes the stored authorization on the host.
   Future<void> signOut(Subscription subscription) => rpc.call('appAuth/signOut', {'provider': subscription.wire});
-
-  /// `appAuth/modelOverrides`: the context/output overrides the bridge holds
-  /// for a route it serves itself (the extra ChatGPT accounts). An ordinary
-  /// subscription keeps them in its `llm-pi-ai` route instead.
-  Future<Map<String, ModelOverride>> subscriptionModelOverrides(Subscription subscription) async =>
-      _overrides(await rpc.call('appAuth/modelOverrides', {'provider': subscription.wire}));
-
-  /// `appAuth/setModelOverride`: writes one model's override on a bridge route.
-  Future<Map<String, ModelOverride>> setSubscriptionModelOverride(
-    Subscription subscription,
-    String modelId,
-    ModelOverride override,
-  ) async => _overrides(
-    await rpc.call('appAuth/setModelOverride', {
-      'provider': subscription.wire,
-      'model': modelId,
-      'override': override.toJson(),
-    }),
-  );
-
-  /// `appAuth/clearModelOverride`: back to the catalog's figure.
-  Future<Map<String, ModelOverride>> clearSubscriptionModelOverride(
-    Subscription subscription,
-    String modelId,
-  ) async => _overrides(
-    await rpc.call('appAuth/clearModelOverride', {'provider': subscription.wire, 'model': modelId}),
-  );
-
-  Map<String, ModelOverride> _overrides(Object? result) {
-    final overrides = asMap(asMap(result)?['overrides']);
-    if (overrides == null) return const {};
-    return {
-      for (final entry in overrides.entries)
-        if (ModelOverride.fromJson(entry.value) case final override?) entry.key: override,
-    };
-  }
 }

@@ -374,27 +374,6 @@ class FakeSubscriptionBackend implements SubscriptionBackend {
   @override
   Future<void> cancel(String attemptId) async => calls.add('cancel:$attemptId');
 
-  /// The context overrides a bridge-owned route (the extra ChatGPT accounts)
-  /// keeps, by route then model.
-  final overrides = <String, Map<String, ModelOverride>>{};
-
-  @override
-  Future<Map<String, ModelOverride>> modelOverrides(Subscription subscription) async =>
-      overrides[subscription.wire] ?? const {};
-
-  @override
-  Future<void> setModelOverride(Subscription subscription, String modelId, ModelOverride override) async {
-    calls.add('setModelOverride:${subscription.wire}:$modelId');
-    overrides[subscription.wire] = {...?overrides[subscription.wire], modelId: override};
-  }
-
-  @override
-  Future<void> clearModelOverride(Subscription subscription, String modelId) async {
-    calls.add('clearModelOverride:${subscription.wire}:$modelId');
-    final next = {...?overrides[subscription.wire]}..remove(modelId);
-    overrides[subscription.wire] = next;
-  }
-
   @override
   Future<void> signOut(Subscription subscription) async {
     calls.add('signOut:${subscription.wire}');

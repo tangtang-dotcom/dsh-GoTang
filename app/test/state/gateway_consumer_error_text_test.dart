@@ -160,15 +160,6 @@ class _FailingBeginBackend implements SubscriptionBackend {
   Future<List<SubscriptionStatus>> list() async => throw StateError('Unexpected list');
 
   @override
-  Future<Map<String, ModelOverride>> modelOverrides(Subscription subscription) async => const {};
-
-  @override
-  Future<void> setModelOverride(Subscription subscription, String modelId, ModelOverride override) async {}
-
-  @override
-  Future<void> clearModelOverride(Subscription subscription, String modelId) async {}
-
-  @override
   Future<void> answer(String attemptId, String value) async => throw StateError('Unexpected answer');
 
   @override
