@@ -35,7 +35,6 @@ const API = 'openai-responses'
 const MODEL_CATALOG_TIMEOUT_MS = 5_000
 // models/catalog carries only a failure message per provider, not the error code.
 const CATALOG_UNAVAILABLE = 'OpenAI model catalog temporarily unavailable.'
-const RETRY_POLICY = resolveRetryPolicy({ mode: 'normal', maxRetries: 0 }, PROVIDER)
 const ITEM_TYPES = new Set(['message', 'reasoning', 'function_call'])
 const LOGIN_ERRORS = new Set(['siwc_sign_in_required', 'siwc_session_expired', 'siwc_plan_permission_missing', 'siwc_access_rejected'])
 
