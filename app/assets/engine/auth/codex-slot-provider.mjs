@@ -212,5 +212,8 @@ export function registerCodexSlotProvider({ llm, provider, displayName, models, 
     }
   }
 
-  return llm.registerAdapter([provider], new CodexSlotAdapter())
+  const handle = llm.registerAdapter([provider], new CodexSlotAdapter())
+  // registerAdapter hands back a callable handle, not an object: normalise it so
+  // every registration this plugin stores can be torn down the same way.
+  return { dispose: () => handle() }
 }
