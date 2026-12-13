@@ -123,7 +123,7 @@ function slotCredentialStore(credentials, key) {
     modify(_providerId, mutate) {
       return credentials.modifyRecord(key, async (current) => {
         const next = await mutate(payloadOf(current))
-        return next === undefined ? undefined : { kind: 'grant', payload: jsonImage(next) }
+        return next === undefined ? undefined : { kind: 'grant', payload: next }
       })
     },
     async delete() {
@@ -193,6 +193,9 @@ const REMOTE_METHODS = [
   'cancel',
   'signOut',
   'addAccount',
+  'modelOverrides',
+  'setModelOverride',
+  'clearModelOverride',
 ]
 const markRemoteMethods = []
 
@@ -280,9 +283,9 @@ export default class AppAuth extends TypertRemoteService {
         }
         publishSiwc()
 
-        // Extra ChatGPT accounts: each serves its own route on the stock pi-ai
-        // adapter, with its own credential record. An account without a grant
-        // adds no provider to the model picker.
+        // Extra ChatGPT accounts: each serves its own route, because a
+        // settings-declared route has no models and cannot speak the Codex
+        // protocol. An account without a grant adds no provider to the model picker.
         try {
           const credentials = owner.get('credentials')
           if (credentials === undefined) {
@@ -301,15 +304,22 @@ export default class AppAuth extends TypertRemoteService {
             if (!active) return
             this.#offerCodexFlow(route)
             if (codexSlots.has(route)) continue
-            const record = await credentials.readRecord(`llm-pi-ai/${route}`)
+            const key = `llm-pi-ai/${route}`
+            const record = await credentials.readRecord(key)
             if (record?.kind !== 'grant' || record.payload === undefined) continue
             const displayName = `ChatGPT ${extraCodexOrdinal(route)}`
+            const { openaiCodexProvider } = await piAiImport('providers/openai-codex.js')
+            // Loads the account's overrides; the adapter reads them from memory after that.
+            await this.bridge.modelOverrides(route)
+            if (!active) return
             const { registerCodexSlotProvider } = await import('./codex-slot-provider.mjs')
             if (!active) return
             codexSlots.set(route, registerCodexSlotProvider({
               llm: owner.llm,
               provider: route,
               displayName,
+              models: openaiCodexProvider(),
+              overrides: () => this.bridge.overridesOf(route),
             }))
           }
         } catch (error) {
@@ -401,6 +411,17 @@ export default class AppAuth extends TypertRemoteService {
     return this.bridge.addAccount()
   }
 
+  modelOverrides(provider) {
+    return this.bridge.modelOverrides(provider)
+  }
+
+  setModelOverride(provider, model, override) {
+    return this.bridge.setModelOverride(provider, model, override)
+  }
+
+  clearModelOverride(provider, model) {
+    return this.bridge.clearModelOverride(provider, model)
+  }
 }
 
 for (const name of REMOTE_METHODS) {

@@ -112,8 +112,7 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage> {
       MaterialPageRoute<void>(
         builder: (_) => ModelContextPage(
           subscription: widget.subscription,
-          // An extra account shares the main route's settings: only the account differs.
-          route: widget.subscription.isExtraChatgpt ? Subscription.chatgpt.wire : widget.subscription.wire,
+          route: widget.subscription.wire,
           modelId: model.id,
           modelName: model.name,
           current: current,

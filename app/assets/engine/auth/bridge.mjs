@@ -22,7 +22,10 @@
 // tests drive it with a fake context.
 
 import { randomUUID } from 'node:crypto'
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
+import { homedir } from 'node:os'
+import { dirname, join } from 'node:path'
 
 import { extraCodexOrdinal, extraCodexRoute } from './codex-slots.mjs'
 
@@ -234,6 +237,18 @@ class Attempt {
  * `get(name)` returns a live host service (`authorization`, `credentials`,
  * `settings`) or undefined. `RemoteError` is the host's Remote failure class.
  */
+const NO_OVERRIDES = Object.freeze({})
+
+/** A model override as the route record keeps it; `undefined` when unusable. */
+function normalizeOverride(override) {
+  if (!isObject(override)) return undefined
+  const positive = (value) => (Number.isSafeInteger(value) && value > 0 ? value : undefined)
+  const contextWindow = positive(override.contextWindow)
+  const maxTokens = positive(override.maxTokens)
+  if (contextWindow === undefined && maxTokens === undefined) return undefined
+  return { ...(contextWindow === undefined ? {} : { contextWindow }), ...(maxTokens === undefined ? {} : { maxTokens }) }
+}
+
 export class AuthBridge {
   #get
   #log
@@ -250,6 +265,8 @@ export class AuthBridge {
   #usageLast = new Map()
   #attempts = new Map()
   #liveByProvider = new Map()
+  #overridesFile
+  #overrides
   /** Route and grant changes run one at a time, so a repair cannot interleave with a sign-out. */
   #routeQueue = Promise.resolve()
 
@@ -265,6 +282,7 @@ export class AuthBridge {
     siwc = () => undefined,
     codex = () => undefined,
     offerFlow = () => {},
+    overridesFile = join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'app-auth', 'model-overrides.json'),
   }) {
     this.#get = get
     this.#codex = codex
@@ -277,6 +295,7 @@ export class AuthBridge {
     this.#fetch = fetch
     this.#siwc = siwc
     this.#offerFlow = offerFlow
+    this.#overridesFile = overridesFile
   }
 
   // ── Remote methods ──────────────────────────────────────────────────────
@@ -607,7 +626,14 @@ export class AuthBridge {
       })
       this.#log(`${provider}: signed out`)
       if (extraCodexOrdinal(provider) !== undefined) {
-        // The ordinal is handed to the next account added.
+        // The account is gone with its grant, and so is what was set for it:
+        // the ordinal is handed to the next account added.
+        const all = await this.#readOverrides()
+        if (provider in all) {
+          const next = { ...all }
+          delete next[provider]
+          await this.#writeOverrides(next)
+        }
         await this.#codex()
       }
     } catch (error) {
@@ -623,6 +649,77 @@ export class AuthBridge {
       const attempt = this.#liveByProvider.get(id)
       if (attempt) this.cancel(attempt.id)
     }
+  }
+
+  // ── per-model overrides ─────────────────────────────────────────────────
+  //
+  // A subscription's route record holds `modelOverrides`, and the app writes
+  // them there. The slot routes have no `llm-pi-ai` record — this bridge
+  // registers their adapters — so the same edits are kept here instead of in
+  // settings, in the same shape, one file.
+
+  /** `appAuth/modelOverrides`: one route's overrides by model id. */
+  async modelOverrides(provider) {
+    this.#spec(provider)
+    return { provider, overrides: (await this.#readOverrides())[provider] ?? {} }
+  }
+
+  /**
+   * One route's overrides as a registered account's adapter reads them between
+   * writes. `modelOverrides` loads the file; this answers from memory, so an
+   * edit the app writes applies to the next model listing.
+   */
+  overridesOf(provider) {
+    return this.#overrides?.[provider] ?? NO_OVERRIDES
+  }
+
+  /** `appAuth/setModelOverride`: writes one model's override. */
+  async setModelOverride(provider, model, override) {
+    this.#spec(provider)
+    if (typeof model !== 'string' || model.length === 0) {
+      throw new this.#RemoteError('app-auth/unknown-model', '这条路由没有这个模型', {})
+    }
+    const value = normalizeOverride(override)
+    if (value === undefined) {
+      throw new this.#RemoteError('app-auth/invalid-override', '这个值不能用作模型覆盖', {})
+    }
+    const all = await this.#readOverrides()
+    all[provider] = { ...all[provider], [model]: value }
+    await this.#writeOverrides(all)
+    return { provider, overrides: all[provider] }
+  }
+
+  /** `appAuth/clearModelOverride`: drops one model's override. */
+  async clearModelOverride(provider, model) {
+    this.#spec(provider)
+    const all = await this.#readOverrides()
+    const forRoute = { ...all[provider] }
+    delete forRoute[model]
+    if (Object.keys(forRoute).length === 0) delete all[provider]
+    else all[provider] = forRoute
+    await this.#writeOverrides(all)
+    return { provider, overrides: all[provider] ?? {} }
+  }
+
+  async #readOverrides() {
+    if (this.#overrides !== undefined) return this.#overrides
+    try {
+      const raw = await readFile(this.#overridesFile, 'utf8')
+      const parsed = JSON.parse(raw)
+      this.#overrides = isObject(parsed) ? parsed : {}
+    } catch {
+      // Missing or unreadable: nothing is overridden yet.
+      this.#overrides = {}
+    }
+    return this.#overrides
+  }
+
+  async #writeOverrides(next) {
+    this.#overrides = next
+    await mkdir(dirname(this.#overridesFile), { recursive: true })
+    const temp = `${this.#overridesFile}.${randomUUID()}.tmp`
+    await writeFile(temp, `${JSON.stringify(next, null, 2)}\n`, 'utf8')
+    await rename(temp, this.#overridesFile)
   }
 
   /** Withdraws every attempt (plugin unload). */

@@ -10,16 +10,24 @@ class StockAdapter {
   }
 }
 
+/** The catalog's Codex provider, as `openaiCodexProvider()` builds it for an account. */
+const catalogProvider = {
+  id: 'openai-codex',
+  name: 'ChatGPT',
+  baseUrl: 'https://chatgpt.com/backend-api',
+  auth: { oauth: { name: 'OpenAI (ChatGPT Plus/Pro)' } },
+  getModels: () => [{ id: 'gpt-6.3-astra', provider: 'openai-codex', contextWindow: 272000 }],
+}
+
+/** The main route's resolved profile, with its own settings baked into its models. */
 const mainProfile = {
   provider: 'openai-codex',
   displayName: 'ChatGPT',
   retryPolicy: { mode: 'normal', maxRetries: 2 },
+  modelErrors: new Map([['gpt-6.3-astra', 'main set something invalid']]),
   piProvider: {
-    id: 'openai-codex',
-    name: 'ChatGPT',
-    baseUrl: 'https://chatgpt.com/backend-api',
-    auth: { oauth: { name: 'OpenAI (ChatGPT Plus/Pro)' } },
-    getModels: () => [{ id: 'gpt-6.3-astra', provider: 'openai-codex', contextWindow: 272000 }],
+    ...catalogProvider,
+    getModels: () => [{ id: 'gpt-6.3-astra', provider: 'openai-codex', contextWindow: 100000 }],
   },
 }
 
@@ -49,9 +57,20 @@ function fakeLlm() {
   }
 }
 
-test('an extra account runs on the stock adapter, configured like the main route', () => {
+/** Registers one account whose own settings are `overrides` (the bridge's in-memory value). */
+function register(llm, overrides = {}) {
+  return registerCodexSlotProvider({
+    llm,
+    provider: 'openai-codex-2',
+    displayName: 'ChatGPT 2',
+    models: catalogProvider,
+    overrides: () => overrides,
+  })
+}
+
+test('an extra account runs on the stock adapter, over its own provider and settings', () => {
   const llm = fakeLlm()
-  const registration = registerCodexSlotProvider({ llm, provider: 'openai-codex-2', displayName: 'ChatGPT 2' })
+  const registration = register(llm, { 'gpt-6.3-astra': { contextWindow: 50000 } })
   const { providers, adapter } = llm.calls.registered[0]
   assert.deepEqual(providers, ['openai-codex-2'])
   assert.ok(adapter instanceof StockAdapter)
@@ -65,45 +84,72 @@ test('an extra account runs on the stock adapter, configured like the main route
   assert.equal(profile.retryPolicy, mainProfile.retryPolicy)
   assert.equal(profile.piProvider.id, 'openai-codex-2')
   assert.equal(profile.piProvider.name, 'ChatGPT 2')
-  assert.equal(profile.piProvider.baseUrl, mainProfile.piProvider.baseUrl)
-  assert.equal(profile.piProvider.auth, mainProfile.piProvider.auth)
+  assert.equal(profile.piProvider.baseUrl, catalogProvider.baseUrl)
+  assert.equal(profile.piProvider.auth, catalogProvider.auth)
+  // The catalog's own model, on the account's route, with the account's setting.
   assert.deepEqual(profile.piProvider.getModels(), [
-    { id: 'gpt-6.3-astra', provider: 'openai-codex-2', contextWindow: 272000 },
+    { id: 'gpt-6.3-astra', provider: 'openai-codex-2', contextWindow: 50000 },
   ])
-  // The main route's own models keep its id.
-  assert.equal(mainProfile.piProvider.getModels()[0].provider, 'openai-codex')
+  // Main's settings are main's: neither its override nor its errors reach the account.
+  assert.equal(mainProfile.piProvider.getModels()[0].contextWindow, 100000)
+  assert.equal(profile.modelErrors.size, 0)
 
   registration.dispose()
   assert.equal(llm.calls.released, 1)
 })
 
-test('an account follows the main route when its profile is re-resolved', () => {
+test('an account answers with the catalog figure when it has no override of its own', () => {
   const llm = fakeLlm()
-  registerCodexSlotProvider({ llm, provider: 'openai-codex-2', displayName: 'ChatGPT 2' })
+  register(llm)
+  const profile = llm.calls.registered[0].adapter.config.profiles().get('openai-codex-2')
+  assert.deepEqual(profile.piProvider.getModels(), [
+    { id: 'gpt-6.3-astra', provider: 'openai-codex-2', contextWindow: 272000 },
+  ])
+})
+
+test('an account follows the main route profile and its own edits, not the main route models', () => {
+  const llm = fakeLlm()
+  let overrides = { 'gpt-6.3-astra': { contextWindow: 50000 } }
+  registerCodexSlotProvider({
+    llm,
+    provider: 'openai-codex-2',
+    displayName: 'ChatGPT 2',
+    models: catalogProvider,
+    overrides: () => overrides,
+  })
   const { adapter } = llm.calls.registered[0]
   const before = adapter.config.profiles()
   // The stock adapter compares the map's identity to know when to rebuild.
   assert.equal(adapter.config.profiles(), before)
 
-  const narrowed = { ...mainProfile, piProvider: { ...mainProfile.piProvider, getModels: () => [] } }
-  llm.resolve(narrowed)
-  const after = adapter.config.profiles()
-  assert.notEqual(after, before)
-  assert.deepEqual(after.get('openai-codex-2').piProvider.getModels(), [])
+  // Main narrows its models and renames itself: the account keeps its own models.
+  llm.resolve({
+    ...mainProfile,
+    displayName: 'ChatGPT (work)',
+    piProvider: { ...mainProfile.piProvider, getModels: () => [] },
+  })
+  const afterMain = adapter.config.profiles()
+  assert.notEqual(afterMain, before)
+  assert.equal(afterMain.get('openai-codex-2').retryPolicy, mainProfile.retryPolicy)
+  assert.deepEqual(afterMain.get('openai-codex-2').piProvider.getModels(), [
+    { id: 'gpt-6.3-astra', provider: 'openai-codex-2', contextWindow: 50000 },
+  ])
+
+  // The app writes an edit for the account: the next listing carries it.
+  overrides = { 'gpt-6.3-astra': { contextWindow: 64000, maxTokens: 16000 } }
+  const afterEdit = adapter.config.profiles()
+  assert.notEqual(afterEdit, afterMain)
+  assert.deepEqual(afterEdit.get('openai-codex-2').piProvider.getModels(), [
+    { id: 'gpt-6.3-astra', provider: 'openai-codex-2', contextWindow: 64000, maxTokens: 16000 },
+  ])
 })
 
 test('registration fails loudly when the main route is not there to copy', () => {
   const llm = fakeLlm()
   llm.adapters.clear()
-  assert.throws(
-    () => registerCodexSlotProvider({ llm, provider: 'openai-codex-2', displayName: 'ChatGPT 2' }),
-    /not registered/,
-  )
+  assert.throws(() => register(llm), /not registered/)
 
   const bare = fakeLlm()
-  bare.resolve({ ...mainProfile, piProvider: undefined })
-  assert.throws(
-    () => registerCodexSlotProvider({ llm: bare, provider: 'openai-codex-2', displayName: 'ChatGPT 2' }),
-    /resolves no provider/,
-  )
+  bare.resolve(undefined)
+  assert.throws(() => register(bare), /no resolved profile/)
 })
